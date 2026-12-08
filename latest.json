@@ -1,0 +1,119 @@
+{
+  "commit": "994e8342f483ac3f313eaa4a70afc0a5cf4a9c17",
+  "dependencies": {},
+  "dirty": false,
+  "entries": {
+    "json": {
+      "api": {
+        "entry": -1,
+        "functions": 4,
+        "modules": [
+          {
+            "exports": [
+              {
+                "name": "mergeObject",
+                "type": "(arg0: { [key: string]: unknown; }, arg1: { [key: string]: unknown; }) => { [key: string]: unknown; }"
+              },
+              {
+                "name": "copyObject",
+                "type": "(arg0: { [key: string]: unknown; }) => { [key: string]: unknown; }"
+              },
+              {
+                "name": "isObject",
+                "type": "(arg0: unknown) => boolean"
+              }
+            ],
+            "id": "json.ts"
+          }
+        ],
+        "services": [],
+        "view": -1
+      },
+      "file": "json.zx",
+      "interface": "json.zx.d.ts",
+      "interface_sha256": "30b227cd0c893ad0ffaba0a2915a14df6ac5d78989afdef80013cb72af0014ee",
+      "kind": "library",
+      "sha256": "6a1a3711c1f7236c6d8722afbe5c24aad95166b2094cfffdf502d700736d79bd",
+      "source": "json.ts"
+    },
+    "members": {
+      "api": {
+        "entry": -1,
+        "functions": 6,
+        "modules": [
+          {
+            "exports": [
+              {
+                "name": "memberText",
+                "type": "(arg0: Array<{ \"text\": string; \"name\": string; }>, arg1: string) => string | void"
+              },
+              {
+                "name": "objectMembers",
+                "type": "(arg0: string) => Array<{ \"text\": string; \"name\": string; }> | void"
+              }
+            ],
+            "id": "members.ts"
+          }
+        ],
+        "services": [],
+        "view": -1
+      },
+      "file": "members.zx",
+      "interface": "members.zx.d.ts",
+      "interface_sha256": "a905c1132d905b756f628a6af7445c9593c446def86d6d6957c06da03a4c2a93",
+      "kind": "library",
+      "sha256": "5268e4f048b3ed8d856596f391d538f3c8eefb715248eb96e1c00690db7673e1",
+      "source": "members.ts"
+    },
+    "patch": {
+      "api": {
+        "entry": -1,
+        "functions": 6,
+        "modules": [
+          {
+            "exports": [
+              {
+                "name": "mergeObject",
+                "type": "(arg0: { [key: string]: unknown; }, arg1: { [key: string]: unknown; }) => { [key: string]: unknown; }"
+              },
+              {
+                "name": "copyObject",
+                "type": "(arg0: { [key: string]: unknown; }) => { [key: string]: unknown; }"
+              },
+              {
+                "name": "isObject",
+                "type": "(arg0: unknown) => boolean"
+              }
+            ],
+            "id": "json.ts"
+          },
+          {
+            "exports": [
+              {
+                "name": "mergePatch",
+                "type": "(arg0: unknown, arg1: unknown) => unknown"
+              }
+            ],
+            "id": "patch.ts"
+          }
+        ],
+        "services": [],
+        "view": -1
+      },
+      "file": "patch.zx",
+      "interface": "patch.zx.d.ts",
+      "interface_sha256": "7a94c707495f16a773764ff8dd3e8302c5d1b8bba097b66e891f323ecf0f3d18",
+      "kind": "library",
+      "sha256": "103fc0db8f721bb7d6cd348441c6c9c9edeaa297fd84adfa99966af327d4ed3b",
+      "source": "patch.ts"
+    }
+  },
+  "format": 1,
+  "name": "ziran/json",
+  "toolchain": {
+    "commit": "729d38c37d32d2508a46aa01551d04629ce0c31f",
+    "compiler_sha256": "9e5a987985393a644c3b7581817c11b4aa3708e283c6c0fe6d95170ae169230a",
+    "repository": "ziran/tao",
+    "ziran_sha256": "840363c61122ea2f83415205eb6d8d645bb4adc4c9b4e738528b6a0136156308"
+  }
+}
