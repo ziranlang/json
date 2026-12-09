@@ -1,5 +1,5 @@
 {
-  "commit": "3e41139b9023bd3c032ce1c0d1ea6e1ccb2f9c6f",
+  "commit": "1c684f56d21c74a8347a205b700d3b73624f48ac",
   "dependencies": {},
   "dirty": false,
   "entries": {
@@ -20,7 +20,7 @@
               },
               {
                 "name": "isObject",
-                "type": "(arg0: unknown) => boolean"
+                "type": "(arg0: unknown) => arg0 is { [key: string]: unknown; }"
               }
             ],
             "id": "json.ts"
@@ -31,9 +31,9 @@
       },
       "file": "json.zx",
       "interface": "json.zx.d.ts",
-      "interface_sha256": "30b227cd0c893ad0ffaba0a2915a14df6ac5d78989afdef80013cb72af0014ee",
+      "interface_sha256": "54901ddefbdd4b83e2caafb7097caf9e6a20ad05b4d0d5d9e0f9d0adea988384",
       "kind": "library",
-      "sha256": "6a1a3711c1f7236c6d8722afbe5c24aad95166b2094cfffdf502d700736d79bd",
+      "sha256": "0e7dc2e7d67d9fc798b4976829ad74a133db981578fb140cf4c685617593f62b",
       "source": "json.ts"
     },
     "members": {
@@ -45,11 +45,11 @@
             "exports": [
               {
                 "name": "memberText",
-                "type": "(arg0: Array<{ \"text\": string; \"name\": string; }>, arg1: string) => string | void"
+                "type": "(arg0: Array<{ \"text\": string; \"name\": string; }>, arg1: string) => string | undefined"
               },
               {
                 "name": "objectMembers",
-                "type": "(arg0: string) => Array<{ \"text\": string; \"name\": string; }> | void"
+                "type": "(arg0: string) => Array<{ \"text\": string; \"name\": string; }> | undefined"
               }
             ],
             "id": "members.ts"
@@ -60,9 +60,9 @@
       },
       "file": "members.zx",
       "interface": "members.zx.d.ts",
-      "interface_sha256": "9eff3dc6b0cb8c9376a28fae2ada5868e876d48f75db6d70f941182e676ba2b7",
+      "interface_sha256": "9dc2083f8170d5d49ab8c07f6ac059fc0506f02f0c130c7c739a0d2b097b2981",
       "kind": "library",
-      "sha256": "5268e4f048b3ed8d856596f391d538f3c8eefb715248eb96e1c00690db7673e1",
+      "sha256": "f7aa1577d82b5ee051085d8bd865d72871362c9e992270c2d3b1878105a19194",
       "source": "members.ts"
     },
     "patch": {
@@ -82,7 +82,7 @@
               },
               {
                 "name": "isObject",
-                "type": "(arg0: unknown) => boolean"
+                "type": "(arg0: unknown) => arg0 is { [key: string]: unknown; }"
               }
             ],
             "id": "json.ts"
@@ -104,15 +104,15 @@
       "interface": "patch.zx.d.ts",
       "interface_sha256": "7a94c707495f16a773764ff8dd3e8302c5d1b8bba097b66e891f323ecf0f3d18",
       "kind": "library",
-      "sha256": "103fc0db8f721bb7d6cd348441c6c9c9edeaa297fd84adfa99966af327d4ed3b",
+      "sha256": "59cdc7b4101d62039e5c5970b7a372ff5f8d55887a5c012a079ae3959231a749",
       "source": "patch.ts"
     }
   },
   "format": 1,
   "name": "ziran/json",
   "toolchain": {
-    "commit": "39b6b8b54309910287eb9a9ae21ae36cfbe7ecb0",
-    "compiler_sha256": "8807df313b44eb0c10745836a459ab4c3150498c7eb6cc76f0befff30ca21866",
+    "commit": "62c1729ab6dea8c62a016c5e832598587e6605b0",
+    "compiler_sha256": "c76d86d2ce6106757d34e4fcce530e9e6c609cd65d0e76f847e9b61453833516",
     "repository": "ziran/tao",
     "ziran_sha256": "840363c61122ea2f83415205eb6d8d645bb4adc4c9b4e738528b6a0136156308"
   }
