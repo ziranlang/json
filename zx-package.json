@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "ziran/json",
-  "description": "Generic Tao json module for portable ZX applications.",
+  "description": "Copy, merge and patch JSON objects.",
   "entries": {
     "json": {
       "source": "json.ts",
