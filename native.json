@@ -1,0 +1,4 @@
+{
+  "register": "zx_json_register",
+  "sources": ["native.c"]
+}

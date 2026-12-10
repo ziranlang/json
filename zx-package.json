@@ -15,5 +15,8 @@
       "source": "patch.ts",
       "kind": "library"
     }
+  },
+  "hosts": {
+    "native": "native.json"
   }
 }
