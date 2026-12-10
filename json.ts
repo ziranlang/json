@@ -1,4 +1,4 @@
-import { native } from "ziran/host";
+import { native } from "ziran";
 
 const isRecord: (value: unknown) => boolean = native("json.isObject");
 
