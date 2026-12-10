@@ -1,5 +1,10 @@
 #include "zx/json.h"
+#include "zx/heap.h"
+#include "ziran_json.h"
 
+#include <limits.h>
+#include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 static ZxValue is_object(ZxRuntime *r, ZxValue self, const ZxValue *args,
@@ -80,7 +85,7 @@ static int whitespace(uint16_t code) {
   return code == ' ' || code == '\n' || code == '\r' || code == '\t';
 }
 
-static size_t skip_space(const ZxHeap *text, size_t at) {
+size_t zx_json_skip_space(const ZxHeap *text, size_t at) {
   while (at < text->length && whitespace(text->text[at])) {
     at++;
   }
@@ -219,27 +224,28 @@ static int scan_atom(const ZxHeap *text, size_t *at) {
 }
 
 static int scan_member_key(const ZxHeap *text, size_t *at) {
-  *at = skip_space(text, *at);
+  *at = zx_json_skip_space(text, *at);
   if (!scan_string(text, at)) {
     return 0;
   }
-  *at = skip_space(text, *at);
+  *at = zx_json_skip_space(text, *at);
   return unit(text, (*at)++) == ':';
 }
 
 /* Validate raw spans without allocating values or growing the Wasm call stack. */
-static int valid_object(const ZxHeap *text, size_t at) {
+int zx_json_span_end(const ZxHeap *text, size_t at, size_t *end, unsigned depth_limit,
+                     int bounded_numbers) {
   uint16_t closing[513];
   size_t depth = 0;
   for (;;) {
-    if (depth == sizeof closing / sizeof *closing) {
+    if (depth > depth_limit || depth == sizeof closing / sizeof *closing) {
       return 0;
     }
-    at = skip_space(text, at);
+    at = zx_json_skip_space(text, at);
     uint16_t code = unit(text, at);
     if (code == '{' || code == '[') {
       uint16_t close = code == '{' ? '}' : ']';
-      at = skip_space(text, at + 1);
+      at = zx_json_skip_space(text, at + 1);
       if (unit(text, at) != close) {
         closing[depth++] = close;
         if (close == '}' && !scan_member_key(text, &at)) {
@@ -248,11 +254,21 @@ static int valid_object(const ZxHeap *text, size_t at) {
         continue;
       }
       at++;
-    } else if (!scan_atom(text, &at)) {
-      return 0;
+    } else {
+      size_t start = at;
+      if (!scan_atom(text, &at)) {
+        return 0;
+      }
+      if (bounded_numbers && (code == '-' || decimal(code))) {
+        double number;
+        size_t number_end;
+        if (!zx_json_number_at(text, start, &number, &number_end) || number_end != at) {
+          return 0;
+        }
+      }
     }
     while (depth) {
-      at = skip_space(text, at);
+      at = zx_json_skip_space(text, at);
       uint16_t close = closing[depth - 1];
       code = unit(text, at++);
       if (code == close) {
@@ -265,9 +281,228 @@ static int valid_object(const ZxHeap *text, size_t at) {
       break;
     }
     if (!depth) {
-      return skip_space(text, at) == text->length;
+      *end = at;
+      return 1;
     }
   }
+}
+
+static int valid_object(const ZxHeap *text, size_t at) {
+  size_t end;
+  return zx_json_span_end(text, at, &end, 512, 0) &&
+         zx_json_skip_space(text, end) == text->length;
+}
+
+int zx_json_number_at(const ZxHeap *text, size_t at, double *value, size_t *end) {
+  int negative = unit(text, at) == '-';
+  at += negative;
+  double number = 0;
+  if (unit(text, at) == '0') {
+    at++;
+    if (decimal(unit(text, at))) {
+      return 0;
+    }
+  } else {
+    if (unit(text, at) < '1' || unit(text, at) > '9') {
+      return 0;
+    }
+    while (decimal(unit(text, at))) {
+      number = number * 10 + (unit(text, at++) - '0');
+    }
+  }
+  if (unit(text, at) == '.') {
+    at++;
+    if (!decimal(unit(text, at))) {
+      return 0;
+    }
+    double scale = .1;
+    while (decimal(unit(text, at))) {
+      number += (unit(text, at++) - '0') * scale;
+      scale *= .1;
+    }
+  }
+  if (unit(text, at) == 'e' || unit(text, at) == 'E') {
+    at++;
+    int divide = unit(text, at) == '-';
+    if (divide || unit(text, at) == '+') {
+      at++;
+    }
+    if (!decimal(unit(text, at))) {
+      return 0;
+    }
+    unsigned exponent = 0;
+    while (decimal(unit(text, at))) {
+      if (exponent > 30) {
+        return 0;
+      }
+      exponent = exponent * 10 + (unit(text, at++) - '0');
+      if (exponent > 308) {
+        return 0;
+      }
+    }
+    while (exponent--) {
+      number = divide ? number / 10 : number * 10;
+    }
+  }
+  if (!isfinite(number)) {
+    return 0;
+  }
+  *value = negative ? -number : number;
+  *end = at;
+  return 1;
+}
+
+size_t zx_json_field_at(const ZxHeap *text, size_t at, const char *name) {
+  at = zx_json_skip_space(text, at);
+  if (unit(text, at) != '{') {
+    return SIZE_MAX;
+  }
+  at = zx_json_skip_space(text, at + 1);
+  while (at < text->length && unit(text, at) != '}') {
+    size_t key = at + 1, after = at;
+    if (!scan_string(text, &after)) {
+      return SIZE_MAX;
+    }
+    size_t length = after - key - 1;
+    int matches = strlen(name) == length;
+    for (size_t i = 0; matches && i < length; i++) {
+      matches = text->text[key + i] == (unsigned char)name[i];
+    }
+    at = zx_json_skip_space(text, after);
+    if (unit(text, at) != ':') {
+      return SIZE_MAX;
+    }
+    at = zx_json_skip_space(text, at + 1);
+    if (matches) {
+      return at;
+    }
+    if (!zx_json_span_end(text, at, &after, 512, 0)) {
+      return SIZE_MAX;
+    }
+    at = zx_json_skip_space(text, after);
+    if (unit(text, at) != ',') {
+      return SIZE_MAX;
+    }
+    at = zx_json_skip_space(text, at + 1);
+  }
+  return SIZE_MAX;
+}
+
+int zx_json_array_count(const ZxHeap *text, size_t at) {
+  at = zx_json_skip_space(text, at);
+  if (unit(text, at) != '[') {
+    return -1;
+  }
+  at = zx_json_skip_space(text, at + 1);
+  if (unit(text, at) == ']') {
+    return 0;
+  }
+  int count = 0;
+  for (;;) {
+    size_t end;
+    if (count == INT_MAX || !zx_json_span_end(text, at, &end, 512, 0)) {
+      return -1;
+    }
+    count++;
+    at = zx_json_skip_space(text, end);
+    if (unit(text, at) == ']') {
+      return count;
+    }
+    if (unit(text, at) != ',') {
+      return -1;
+    }
+    at = zx_json_skip_space(text, at + 1);
+  }
+}
+
+size_t zx_json_element_at(const ZxHeap *text, size_t at, size_t index) {
+  at = zx_json_skip_space(text, at);
+  if (unit(text, at) != '[') {
+    return SIZE_MAX;
+  }
+  at = zx_json_skip_space(text, at + 1);
+  while (at < text->length && unit(text, at) != ']') {
+    if (!index--) {
+      return at;
+    }
+    size_t end;
+    if (!zx_json_span_end(text, at, &end, 512, 0)) {
+      return SIZE_MAX;
+    }
+    at = zx_json_skip_space(text, end);
+    if (unit(text, at) != ',') {
+      return SIZE_MAX;
+    }
+    at = zx_json_skip_space(text, at + 1);
+  }
+  return SIZE_MAX;
+}
+
+static ZxValue decoded_string(ZxRuntime *r, const uint16_t *text, size_t length) {
+  ZxValue result = zx_json_parse(r, zx_string(r, text, length), 1);
+  return zx_get(r, result, zx_utf8(r, "value"));
+}
+
+int zx_json_string_bytes(ZxRuntime *r, const ZxHeap *text, size_t at,
+                         unsigned char *out, size_t capacity, size_t *length) {
+  if (!capacity || at >= text->length || unit(text, at++) != '"') {
+    return 0;
+  }
+  size_t used = 0;
+  while (at < text->length) {
+    uint16_t code = unit(text, at++);
+    if (code == '"') {
+      out[used] = 0;
+      *length = used;
+      return 1;
+    }
+    if (code < 32) {
+      return 0;
+    }
+    if (code != '\\') {
+      if (code > 255 || used + 1 >= capacity) {
+        return 0;
+      }
+      out[used++] = (unsigned char)code;
+      continue;
+    }
+    size_t start = at - 1, size = unit(text, at) == 'u' ? 6 : 2;
+    if (size > text->length - start) {
+      return 0;
+    }
+    /* Let the core decoder combine surrogate pairs and reject bad escapes. */
+    if (size == 6 && text->length - start >= 12 && unit(text, start + 6) == '\\' &&
+        unit(text, start + 7) == 'u') {
+      uint16_t high_text[8] = {'"'}, low_text[8] = {'"'};
+      memcpy(high_text + 1, text->text + start, 6 * sizeof(uint16_t));
+      memcpy(low_text + 1, text->text + start + 6, 6 * sizeof(uint16_t));
+      high_text[7] = low_text[7] = '"';
+      ZxValue high = decoded_string(r, high_text, 8);
+      ZxValue low = decoded_string(r, low_text, 8);
+      if (high.type == ZX_STRING && low.type == ZX_STRING && high.heap->length == 1 &&
+          low.heap->length == 1 && high.heap->text[0] >= 0xd800 &&
+          high.heap->text[0] <= 0xdbff && low.heap->text[0] >= 0xdc00 &&
+          low.heap->text[0] <= 0xdfff) {
+        size = 12;
+      }
+    }
+    uint16_t quoted[14] = {'"'};
+    memcpy(quoted + 1, text->text + start, size * sizeof(uint16_t));
+    quoted[size + 1] = '"';
+    ZxValue decoded = decoded_string(r, quoted, size + 2);
+    if (decoded.type != ZX_STRING) {
+      return 0;
+    }
+    char bytes[12];
+    size_t byte_count = zx_encode_utf8(decoded.heap, bytes);
+    if (byte_count >= capacity - used) {
+      return 0;
+    }
+    memcpy(out + used, bytes, byte_count);
+    used += byte_count;
+    at = start + size;
+  }
+  return 0;
 }
 
 static ZxValue object_members(ZxRuntime *r, ZxValue self, const ZxValue *args,
@@ -277,7 +512,7 @@ static ZxValue object_members(ZxRuntime *r, ZxValue self, const ZxValue *args,
     zx_error("JSON parsing requires a string");
   }
   const ZxHeap *text = args[0].heap;
-  size_t at = skip_space(text, 0);
+  size_t at = zx_json_skip_space(text, 0);
   if (at == text->length || text->text[at] != '{') {
     return zx_void();
   }
@@ -287,18 +522,18 @@ static ZxValue object_members(ZxRuntime *r, ZxValue self, const ZxValue *args,
   /* Parse the raw member spans after validating the whole object. */
   ZxValue keys[] = {zx_utf8(r, "name"), zx_utf8(r, "text")};
   ZxValue members = zx_array(r, NULL, 0);
-  at = skip_space(text, at + 1);
+  at = zx_json_skip_space(text, at + 1);
   while (text->text[at] != '}') {
     size_t key_end = string_end(text, at);
-    size_t start = skip_space(text, skip_space(text, key_end) + 1);
+    size_t start = zx_json_skip_space(text, zx_json_skip_space(text, key_end) + 1);
     size_t end = value_end(text, start);
     ZxValue name = zx_json_parse(r, zx_string(r, text->text + at, key_end - at), 0);
     ZxValue values[] = {name, zx_string(r, text->text + start, end - start)};
     zx_set(r, members, zx_number((double)members.heap->length),
            zx_object(r, keys, values, 2));
-    at = skip_space(text, end);
+    at = zx_json_skip_space(text, end);
     if (text->text[at] == ',') {
-      at = skip_space(text, at + 1);
+      at = zx_json_skip_space(text, at + 1);
     }
   }
   return members;
