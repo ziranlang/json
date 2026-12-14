@@ -1,6 +1,7 @@
 {
   "format": 1,
   "name": "ziran/json",
+  "license": "BSD-3-Clause",
   "description": "Copy, merge and patch JSON objects.",
   "entries": {
     "json": {
@@ -19,5 +20,6 @@
   "hosts": {
     "native": "native.json",
     "include": ["ziran_json.h"]
-  }
+  },
+  "assets": ["LICENSE"]
 }
