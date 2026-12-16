@@ -153,7 +153,10 @@ static ZxJsonRead zx_json_read(zx_value text, ZxJsonReadOptions *options) {
       ZxJsonReadFrame *frame = &frames[depth - 1];
       if (frame->object) {
         zxv_method1(frame->pairs, "push", zxv_list(frame->key, value));
-        zxv_set(frame->value, frame->key, value);
+        zxv_define_property(frame->value, frame->key,
+                            zxv_record("value", value, "writable", zxv_boolean(1),
+                                       "enumerable", zxv_boolean(1), "configurable",
+                                       zxv_boolean(1)));
       } else {
         zxv_method1(frame->value, "push", value);
       }

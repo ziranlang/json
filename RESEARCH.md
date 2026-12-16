@@ -68,6 +68,12 @@ establish complete Requests callback semantics or arbitrary-precision numbers.
 
 Reader verification on 2026-12-16:
 
+- Managed `a68ad3f9f09d26957d58639460e4876334a9` passes the reader's six
+  frontend clients after correcting reserved object keys. The reader now
+  defines enumerable own data properties, so `__proto__` does not invoke
+  an inherited setter. Assertions retain duplicate-key replacement and
+  ordinary `constructor` and `$type` members. This is a reader fix; no
+  runtime property-assignment semantics were changed.
 - Managed `995a6dc97d14c514b823c2cc88c5372b78ad` passes all 30 cells for
   `json`, `members`, `patch`, `diagnostics` and the new `reader`, across C99,
   TypeScript, JavaScript, Lua, Python and Java. Evidence is
