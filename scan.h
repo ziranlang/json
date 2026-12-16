@@ -58,14 +58,15 @@ static ZxJsonDiagnostic zx_json_scan_error(ZxJsonCode code, double offset) {
   return result;
 }
 
-static ZxJsonDiagnostic zx_json_scan_string(zx_value text, double length, double *at) {
+static ZxJsonDiagnostic zx_json_scan_string_options(zx_value text, double length,
+                                                    double *at, int allow_controls) {
   double start = (*at)++;
   while (*at < length) {
     double code = zx_json_scan_unit(text, (*at)++, length);
     if (code == 34) {
       return zx_json_scan_error(ZX_JSON_OK, *at);
     }
-    if (code < 32) {
+    if (code < 32 && !allow_controls) {
       return zx_json_scan_error(ZX_JSON_CONTROL, *at - 1);
     }
     if (code != 92) {
@@ -89,6 +90,10 @@ static ZxJsonDiagnostic zx_json_scan_string(zx_value text, double length, double
     }
   }
   return zx_json_scan_error(ZX_JSON_STRING_END, start);
+}
+
+static ZxJsonDiagnostic zx_json_scan_string(zx_value text, double length, double *at) {
+  return zx_json_scan_string_options(text, length, at, 0);
 }
 
 static int zx_json_scan_literal(zx_value text, double length, double *at,

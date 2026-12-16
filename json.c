@@ -1,5 +1,6 @@
 #include "../text/rope.h"
 #include "scan.h"
+#include "strings.h"
 #include <math.h>
 #include <ziran_value.h>
 
@@ -209,71 +210,6 @@ static double value_end(zx_value text, double length, double at) {
   return length;
 }
 
-static int decimal(double code) {
-  return code >= 48 && code <= 57;
-}
-
-static double hex_value(double code) {
-  if (decimal(code)) {
-    return code - 48;
-  }
-  if (code >= 97 && code <= 102) {
-    return code - 87;
-  }
-  return code - 55;
-}
-
-/* Decode the quoted span exactly like the core JSON string reader: each
- * \uXXXX escape yields one UTF-16 unit, so surrogate pairs arrive as their
- * original two units and lone surrogates stay untouched. */
-static zx_value decode_string(zx_value text, double length, double start, double end) {
-  ZxRope out;
-  zx_rope_init(&out);
-  double closing = end - 1;
-  double at = start + 1;
-  while (at < closing) {
-    double code = unit(text, at, length);
-    if (code != 92) {
-      zx_rope_append(&out, zxv_char((unsigned int)code));
-      at++;
-      continue;
-    }
-    at++;
-    double escape = unit(text, at, length);
-    at++;
-    if (escape == 117) {
-      double value = 0;
-      for (int i = 0; i < 4; i++) {
-        value = value * 16 + hex_value(unit(text, at, length));
-        at++;
-      }
-      zx_rope_append(&out, zxv_char((unsigned int)value));
-    } else if (escape == 98) {
-      zx_rope_append(&out, zxv_char(8));
-    } else if (escape == 102) {
-      zx_rope_append(&out, zxv_char(12));
-    } else if (escape == 110) {
-      zx_rope_append(&out, zxv_char(10));
-    } else if (escape == 114) {
-      zx_rope_append(&out, zxv_char(13));
-    } else if (escape == 116) {
-      zx_rope_append(&out, zxv_char(9));
-    } else {
-      zx_rope_append(&out, zxv_char((unsigned int)escape));
-    }
-  }
-  return zx_rope_build(&out);
-}
-
-static zx_value span_string(zx_value text, double start, double end) {
-  ZxRope rope;
-  zx_rope_init(&rope);
-  for (double at = start; at < end; at++) {
-    zx_rope_append(&rope, zxv_char((unsigned int)zxv_char_code(text, at)));
-  }
-  return zx_rope_build(&rope);
-}
-
 zx_value zx_json_object_members(zx_value text) {
   if (!zxv_is_string(text)) {
     zxv_throw(zxv_string("JSON parsing requires a string"));
@@ -295,8 +231,8 @@ zx_value zx_json_object_members(zx_value text) {
     double start = skip_space(text, skip_space(text, key_end, length) + 1, length);
     double end = value_end(text, length, start);
     zx_value member = zxv_object();
-    zxv_set(member, zxv_string("name"), decode_string(text, length, at, key_end));
-    zxv_set(member, zxv_string("text"), span_string(text, start, end));
+    zxv_set(member, zxv_string("name"), zx_json_decode_string(text, at, key_end));
+    zxv_set(member, zxv_string("text"), zx_json_span(text, start, end));
     zxv_set(members, zxv_number(zxv_length(members)), member);
     at = skip_space(text, end, length);
     if (unit(text, at, length) == 44) {

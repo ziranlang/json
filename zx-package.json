@@ -22,11 +22,15 @@
     "diagnostics": {
       "source": "diagnostics.c",
       "kind": "library"
+    },
+    "reader": {
+      "source": "reader.c",
+      "kind": "library"
     }
   },
   "hosts": {
     "native": "native.json",
-    "include": ["ziran_json.h", "scan.h"]
+    "include": ["ziran_json.h", "scan.h", "strings.h", "reader.h"]
   },
   "assets": ["LICENSE"]
 }

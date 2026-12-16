@@ -21,6 +21,23 @@ the adapter converts offsets into Python codepoint positions and owns error
 messages. The scanner uses 512 pending nonempty-container frames; an innermost
 empty container needs no additional frame. It does not allocate parsed values.
 
+The `reader` entry exports `read(text, options?)`, returning
+`{ok, code, offset, value}` with the same diagnostics. Read `value` only when
+`ok` is true. Defaults accept strict JSON, decode strings without a UTF-8 round
+trip, convert numbers to ZX doubles and keep the last duplicate object value.
+`onNumber(text, integer)` can retain exact number spelling or construct another
+value before rounding. `onObject(pairs)` receives ordered `[name, value]` pairs,
+including duplicates, after nested values have been read. Its return replaces
+the object. Callbacks run during parsing, including on valid prefixes of a
+later-invalid document, and thrown values propagate unchanged.
+
+`allowControls` permits literal control characters inside strings. `literals`
+adds exact custom spellings; `onLiteral(text)` converts them, otherwise their
+spelling is the value. These extensions are opt-in and do not alter `validate`
+or `objectMembers`. All offsets and spellings use original UTF-16 units. The
+reader shares the scanner's 512 pending nonempty-container limit and uses an
+explicit stack. The portable C99 interfaces are `reader.h` and `strings.h`.
+
 `objectMembers` retains duplicate members, their order and exact value
 spellings. Its names are decoded JSON strings; `memberText` selects the first
 matching name. String escapes decode exactly like the core JSON reader: each

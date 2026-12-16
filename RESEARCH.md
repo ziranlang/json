@@ -39,6 +39,59 @@ surrogates as the previous reader did, and allocates no parsed values. NaN,
 Infinity, custom hooks, nonstrict strings and arbitrary-precision numbers are
 separate decoder policies, not newly claimed behavior.
 
+## Reader and callback extension (research before implementation)
+
+Requests currently discards all `Response.json` arguments. Rechecked the tagged
+Requests 2.32.3 `models.py`, CPython 3.13.5 `Lib/json/decoder.py` and
+`Modules/_json.c`: number callbacks receive original spellings, object-pair
+callbacks retain duplicates and precede object hooks, and callbacks on a valid
+prefix can run before a later grammar error. The same PSF/Apache licensing
+assessment applies; the Python object dependencies still prevent direct C99
+reuse. The earlier jsmn/yyjson MIT review remains applicable: a second UTF-8
+DOM or weaker grammar does not improve this existing UTF-16 primitive.
+
+Reuse `scan.h`'s grammar helpers/diagnostics and `json.c`'s rope-backed string
+decoding. Extract the latter once for both raw-member and value readers.
+Provide a neutral reader with bounded explicit frames, raw-number and ordered
+member callbacks, configurable literal spellings and raw-control acceptance.
+Its defaults stay strict. It must process callbacks during parsing rather
+than validating the whole document first. Requests keeps Python keywords,
+callback defaults, tuple/dict conversion, exception mapping and nonfinite
+policy. No source is imported from an external implementation.
+
+Coordination grants this module, Requests, new typed entry, six clients, API
+docs and both pins to the Requests/NumPy task. The coordinator owns generic
+compiler/value boundary changes: existing JSON-result conversion loses Map,
+tuple and custom class results, and C99 currently lacks a public Map factory.
+Those behaviors require their own verification; reader success alone does not
+establish complete Requests callback semantics or arbitrary-precision numbers.
+
+Reader verification on 2026-12-16:
+
+- Managed `995a6dc97d14c514b823c2cc88c5372b78ad` passes all 30 cells for
+  `json`, `members`, `patch`, `diagnostics` and the new `reader`, across C99,
+  TypeScript, JavaScript, Lua, Python and Java. Evidence is
+  `/tmp/ziran-json-reader-throws/results.json`. New reader assertions cover
+  raw integer/float spellings before rounding, duplicate ordered pairs,
+  nested and empty objects, literal and escaped astral text, lone-surrogate
+  UTF-16 length, strict/default grammar, opt-in controls and literal extensions,
+  callback effects before later invalid input, thrown number/object/literal
+  callbacks, and the 512/513 pending-container boundaries.
+- The same command builds `examples/core/json.ts` and compares that exact image
+  on Linux ZX and Chromium. It reports the trailing-comma offset, merges the
+  valid settings object and retains a 21-digit identifier as raw number text.
+  This is one TypeScript image on both hosts, not browser evidence for all six
+  frontends. Generated binding checks pass.
+- Initial reader evidence `/tmp/ziran-json-reader-second` retained two failed
+  clients: the Lua test used its UTF-8 byte-length operator for a UTF-16 claim,
+  and Java's compiler accepted only zero/one callback parameters. The test now
+  reads the generic value's length property. The coordinator fixed Java
+  multiargument lambdas and verified independent JDK/Linux/Chromium fixtures;
+  no JSON algorithm was moved into a binding or compiler.
+
+These remain local source checks, not CI, arbitrary-precision default numbers,
+unbounded nesting, complete Requests decoder semantics or package publication.
+
 Local verification on 2026-12-16:
 
 - Managed command `031cfb257c69a79f3154dba16ff5e1f7936b` passes all six
