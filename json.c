@@ -1,65 +1,10 @@
+#include "../text/rope.h"
 #include <math.h>
 #include <ziran_value.h>
 
 /* The exported functions mirror the historical native bindings one to one:
    same validation, same merge semantics, same raw member spans with duplicate
    members, their order and exact value spellings retained. */
-
-/* Building strings appends through a binary counter so repeated
-   concatenation stays balanced on runners that store flat strings. */
-#define ROPE_LEVELS 32
-
-typedef struct {
-  zx_value value;
-  int set;
-} RopeLevel;
-
-typedef struct {
-  RopeLevel levels[ROPE_LEVELS];
-  int used;
-} Rope;
-
-static void rope_init(Rope *rope) {
-  for (int level = 0; level < ROPE_LEVELS; level++) {
-    rope->levels[level].value = __zxv_empty_string();
-    rope->levels[level].set = 0;
-  }
-  rope->used = 0;
-}
-
-static void rope_append(Rope *rope, zx_value piece) {
-  int level = 0;
-  while (level < ROPE_LEVELS && rope->levels[level].set) {
-    piece = zxv_concat(rope->levels[level].value, piece);
-    rope->levels[level].value = __zxv_empty_string();
-    rope->levels[level].set = 0;
-    level++;
-  }
-  if (level == ROPE_LEVELS) {
-    level = ROPE_LEVELS - 1;
-    piece = zxv_concat(rope->levels[level].value, piece);
-    rope->levels[level].value = __zxv_empty_string();
-    rope->levels[level].set = 0;
-  }
-  rope->levels[level].value = piece;
-  rope->levels[level].set = 1;
-  if (level + 1 > rope->used) {
-    rope->used = level + 1;
-  }
-}
-
-static zx_value rope_build(Rope *rope) {
-  zx_value result = __zxv_empty_string();
-  for (int level = rope->used - 1; level >= 0; level--) {
-    if (rope->levels[level].set) {
-      result = zxv_concat(result, rope->levels[level].value);
-      rope->levels[level].value = __zxv_empty_string();
-      rope->levels[level].set = 0;
-    }
-  }
-  rope->used = 0;
-  return result;
-}
 
 static double unit(zx_value text, double at, double length) {
   return at < length ? zxv_char_code(text, at) : 0;
@@ -452,14 +397,14 @@ static double hex_value(double code) {
  * \uXXXX escape yields one UTF-16 unit, so surrogate pairs arrive as their
  * original two units and lone surrogates stay untouched. */
 static zx_value decode_string(zx_value text, double length, double start, double end) {
-  Rope out;
-  rope_init(&out);
+  ZxRope out;
+  zx_rope_init(&out);
   double closing = end - 1;
   double at = start + 1;
   while (at < closing) {
     double code = unit(text, at, length);
     if (code != 92) {
-      rope_append(&out, zxv_char((unsigned int)code));
+      zx_rope_append(&out, zxv_char((unsigned int)code));
       at++;
       continue;
     }
@@ -472,31 +417,31 @@ static zx_value decode_string(zx_value text, double length, double start, double
         value = value * 16 + hex_value(unit(text, at, length));
         at++;
       }
-      rope_append(&out, zxv_char((unsigned int)value));
+      zx_rope_append(&out, zxv_char((unsigned int)value));
     } else if (escape == 98) {
-      rope_append(&out, zxv_char(8));
+      zx_rope_append(&out, zxv_char(8));
     } else if (escape == 102) {
-      rope_append(&out, zxv_char(12));
+      zx_rope_append(&out, zxv_char(12));
     } else if (escape == 110) {
-      rope_append(&out, zxv_char(10));
+      zx_rope_append(&out, zxv_char(10));
     } else if (escape == 114) {
-      rope_append(&out, zxv_char(13));
+      zx_rope_append(&out, zxv_char(13));
     } else if (escape == 116) {
-      rope_append(&out, zxv_char(9));
+      zx_rope_append(&out, zxv_char(9));
     } else {
-      rope_append(&out, zxv_char((unsigned int)escape));
+      zx_rope_append(&out, zxv_char((unsigned int)escape));
     }
   }
-  return rope_build(&out);
+  return zx_rope_build(&out);
 }
 
 static zx_value span_string(zx_value text, double start, double end) {
-  Rope rope;
-  rope_init(&rope);
+  ZxRope rope;
+  zx_rope_init(&rope);
   for (double at = start; at < end; at++) {
-    rope_append(&rope, zxv_char((unsigned int)zxv_char_code(text, at)));
+    zx_rope_append(&rope, zxv_char((unsigned int)zxv_char_code(text, at)));
   }
-  return rope_build(&rope);
+  return zx_rope_build(&rope);
 }
 
 zx_value zx_json_object_members(zx_value text) {
