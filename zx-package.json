@@ -18,11 +18,15 @@
     "patch": {
       "source": "patch.ts",
       "kind": "library"
+    },
+    "diagnostics": {
+      "source": "diagnostics.c",
+      "kind": "library"
     }
   },
   "hosts": {
     "native": "native.json",
-    "include": ["ziran_json.h"]
+    "include": ["ziran_json.h", "scan.h"]
   },
   "assets": ["LICENSE"]
 }

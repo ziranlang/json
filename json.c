@@ -1,4 +1,5 @@
 #include "../text/rope.h"
+#include "scan.h"
 #include <math.h>
 #include <ziran_value.h>
 
@@ -212,177 +213,6 @@ static int decimal(double code) {
   return code >= 48 && code <= 57;
 }
 
-static int hex_digit(double code) {
-  return decimal(code) || (code >= 97 && code <= 102) || (code >= 65 && code <= 70);
-}
-
-static int scan_string(zx_value text, double length, double *at) {
-  if (unit(text, *at, length) != 34) {
-    return 0;
-  }
-  ++*at;
-  while (*at < length) {
-    double code = unit(text, (*at)++, length);
-    if (code == 34) {
-      return 1;
-    }
-    if (code < 32) {
-      return 0;
-    }
-    if (code != 92) {
-      continue;
-    }
-    code = unit(text, *at, length);
-    if (!code) {
-      return 0;
-    }
-    ++*at;
-    if (code == 117) {
-      for (int i = 0; i < 4; i++) {
-        if (!hex_digit(unit(text, (*at)++, length))) {
-          return 0;
-        }
-      }
-    } else if (code > 127 ||
-               (code != 34 && code != 92 && code != 47 && code != 98 && code != 102 &&
-                code != 110 && code != 114 && code != 116)) {
-      return 0;
-    }
-  }
-  return 0;
-}
-
-static int scan_digits(zx_value text, double length, double *at) {
-  double first = *at;
-  while (decimal(unit(text, *at, length))) {
-    ++*at;
-  }
-  return *at != first;
-}
-
-static int scan_atom(zx_value text, double length, double *at) {
-  double code = unit(text, *at, length);
-  if (code == 34) {
-    return scan_string(text, length, at);
-  }
-  if (code == 116) {
-    const double literal[4] = {114, 117, 101};
-    for (int i = 0; i < 3; i++) {
-      if (unit(text, ++*at, length) != literal[i]) {
-        return 0;
-      }
-    }
-    ++*at;
-    return 1;
-  }
-  if (code == 102) {
-    const double literal[4] = {97, 108, 115, 101};
-    for (int i = 0; i < 4; i++) {
-      if (unit(text, ++*at, length) != literal[i]) {
-        return 0;
-      }
-    }
-    ++*at;
-    return 1;
-  }
-  if (code == 110) {
-    const double literal[3] = {117, 108, 108};
-    for (int i = 0; i < 3; i++) {
-      if (unit(text, ++*at, length) != literal[i]) {
-        return 0;
-      }
-    }
-    ++*at;
-    return 1;
-  }
-  if (code == 45) {
-    ++*at;
-  }
-  if (unit(text, *at, length) == 48) {
-    ++*at;
-  } else if (!scan_digits(text, length, at)) {
-    return 0;
-  }
-  if (unit(text, *at, length) == 46) {
-    ++*at;
-    if (!scan_digits(text, length, at)) {
-      return 0;
-    }
-  }
-  code = unit(text, *at, length);
-  if (code == 101 || code == 69) {
-    code = unit(text, ++*at, length);
-    if (code == 43 || code == 45) {
-      ++*at;
-    }
-    return scan_digits(text, length, at);
-  }
-  return 1;
-}
-
-static int scan_member_key(zx_value text, double length, double *at) {
-  *at = skip_space(text, *at, length);
-  if (!scan_string(text, length, at)) {
-    return 0;
-  }
-  *at = skip_space(text, *at, length);
-  int colon = unit(text, *at, length) == 58;
-  ++*at;
-  return colon;
-}
-
-/* Validate raw spans without allocating values or growing the call stack. */
-static int span_end(zx_value text, double length, double at, double *end) {
-  double closing[513];
-  int depth = 0;
-  for (;;) {
-    if (depth > 512 || depth == 513) {
-      return 0;
-    }
-    at = skip_space(text, at, length);
-    double code = unit(text, at, length);
-    if (code == 123 || code == 91) {
-      double close = code == 123 ? 125 : 93;
-      at = skip_space(text, at + 1, length);
-      if (unit(text, at, length) != close) {
-        closing[depth++] = close;
-        if (close == 125 && !scan_member_key(text, length, &at)) {
-          return 0;
-        }
-        continue;
-      }
-      at++;
-    } else {
-      if (!scan_atom(text, length, &at)) {
-        return 0;
-      }
-    }
-    while (depth) {
-      at = skip_space(text, at, length);
-      double close = closing[depth - 1];
-      code = unit(text, at, length);
-      at++;
-      if (code == close) {
-        depth--;
-        continue;
-      }
-      if (code != 44 || (close == 125 && !scan_member_key(text, length, &at))) {
-        return 0;
-      }
-      break;
-    }
-    if (!depth) {
-      *end = at;
-      return 1;
-    }
-  }
-}
-
-static int valid_object(zx_value text, double length, double at) {
-  double end;
-  return span_end(text, length, at, &end) && skip_space(text, end, length) == length;
-}
-
 static double hex_value(double code) {
   if (decimal(code)) {
     return code - 48;
@@ -448,12 +278,13 @@ zx_value zx_json_object_members(zx_value text) {
   if (!zxv_is_string(text)) {
     zxv_throw(zxv_string("JSON parsing requires a string"));
   }
+  text = zxv_to_string(text);
   double length = zxv_length(text);
   double at = skip_space(text, 0, length);
   if (at == length || unit(text, at, length) != 123) {
     return zxv_undefined();
   }
-  if (!valid_object(text, length, at)) {
+  if (zx_json_scan(text).code != ZX_JSON_OK) {
     return zxv_undefined();
   }
   /* Parse the raw member spans after validating the whole object. */
