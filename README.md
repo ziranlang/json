@@ -50,5 +50,8 @@ with null removal and whole-array replacement. Nesting deeper than 512 throws.
 
 The raw-span C interface in `ziran_json.h` remains as the native compatibility
 provider used by C consumers such as Mesh. It is independent of the portable
-TS surface; a later shared extraction can replace the two implementations
-without changing either caller contract.
+TS surface. `lex.h` holds the RFC 8259 lexical rules on UTF-16 code units:
+whitespace, digits, hexadecimal digits, single-character escapes and the number
+grammar with a distinct status for a missing integer, fraction or exponent
+digit. Both native readers, this provider and the ZX runtime's `JSON.parse`,
+use it and keep their own values, messages and error positions.

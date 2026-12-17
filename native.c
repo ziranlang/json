@@ -1,5 +1,6 @@
 #include "zx/json.h"
 #include "zx/heap.h"
+#include "lex.h"
 #include "ziran_json.h"
 
 #include <limits.h>
@@ -82,7 +83,7 @@ static ZxValue merge_patch(ZxRuntime *r, ZxValue self, const ZxValue *args,
 }
 
 static int whitespace(uint16_t code) {
-  return code == ' ' || code == '\n' || code == '\r' || code == '\t';
+  return ziran_json_space(code);
 }
 
 size_t zx_json_skip_space(const ZxHeap *text, size_t at) {
@@ -137,7 +138,7 @@ static int decimal(uint16_t code) {
 }
 
 static int hex(uint16_t code) {
-  return decimal(code) || (code >= 'a' && code <= 'f') || (code >= 'A' && code <= 'F');
+  return ziran_json_hex(code) >= 0;
 }
 
 static int scan_string(const ZxHeap *text, size_t *at) {
@@ -166,19 +167,11 @@ static int scan_string(const ZxHeap *text, size_t *at) {
           return 0;
         }
       }
-    } else if (code > 127 || !strchr("\"\\/bfnrt", (int)code)) {
+    } else if (!ziran_json_escape(code)) {
       return 0;
     }
   }
   return 0;
-}
-
-static int scan_digits(const ZxHeap *text, size_t *at) {
-  size_t first = *at;
-  while (decimal(unit(text, *at))) {
-    (*at)++;
-  }
-  return *at != first;
 }
 
 static int scan_atom(const ZxHeap *text, size_t *at) {
@@ -198,29 +191,9 @@ static int scan_atom(const ZxHeap *text, size_t *at) {
     }
     return 1;
   }
-  if (code == '-') {
-    (*at)++;
-  }
-  if (unit(text, *at) == '0') {
-    (*at)++;
-  } else if (!scan_digits(text, at)) {
-    return 0;
-  }
-  if (unit(text, *at) == '.') {
-    (*at)++;
-    if (!scan_digits(text, at)) {
-      return 0;
-    }
-  }
-  code = unit(text, *at);
-  if (code == 'e' || code == 'E') {
-    code = unit(text, ++*at);
-    if (code == '+' || code == '-') {
-      (*at)++;
-    }
-    return scan_digits(text, at);
-  }
-  return 1;
+  size_t integer_end;
+  return ziran_json_number(text->text, text->length, at, &integer_end) ==
+         ZIRAN_JSON_NUMBER_OK;
 }
 
 static int scan_member_key(const ZxHeap *text, size_t *at) {
