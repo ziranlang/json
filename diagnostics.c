@@ -14,6 +14,5 @@ static Value validate(Value context, Value args) {
 }
 
 static void zx_module_init(void) {
-  zxv_export("validate", zxv_bind(validate, zx_null()),
-             "(text: string) => { ok: boolean; code: string; offset: number }");
+  zxv_export("validate", zxv_bind(validate, zx_null()));
 }
