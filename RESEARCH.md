@@ -1,5 +1,16 @@
 # Portable JSON grammar diagnostics
 
+## Optional source records
+
+The JavaScript adapter needs primitive spellings and the last parsed member's
+record after duplicate keys. Reuse the existing bounded reader and UTF-16 span
+builder; retain an optional parallel record tree during the same traversal.
+The earlier upstream/license review below still applies. No parser or external
+implementation is copied, and no reviver policy enters the shared reader.
+The default option remains disabled. SDK `tests/zx-image/js_json_adapter.py`
+compares the consuming adapter on native and web with Node, including source
+contexts, duplicate keys, mutations, escapes and callback ordering.
+
 Requests 2.32.3 needs the first JSON grammar error and its original location.
 The raw-member reader needs the same grammar validation before retaining spans.
 Both now use `scan.h`; language-specific messages and indexing remain outside it.

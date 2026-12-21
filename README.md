@@ -1,5 +1,11 @@
 # JSON
 
+The C99 reader has optional `retain_source` records for language adapters.
+When enabled, `ZxJsonRead.record` holds `[value, original primitive source]` or
+`[value, child records by decoded key]`. Repeated object keys replace the child
+record as they replace the value. Default reads retain no source tree. The reader
+does not invoke revivers or choose language-specific context/error behavior.
+
 The JSON module implements object checks, copying, merging, merge patches and
 ordered raw object members in C that compiles into ZX. The TypeScript entries
 declare typed interfaces and `json.c.d.ts` provides editor declarations for

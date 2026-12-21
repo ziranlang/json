@@ -11,6 +11,7 @@
  * A callback's thrown value propagates unchanged. */
 typedef struct {
   int allow_controls;
+  int retain_source; /* Optional [value, source-or-child-records] tree. */
   zx_value on_number;
   zx_value on_object;
   zx_value literal_names;
@@ -20,6 +21,7 @@ typedef struct {
 typedef struct {
   ZxJsonDiagnostic diagnostic;
   zx_value value;
+  zx_value record;
 } ZxJsonRead;
 
 typedef struct {
@@ -27,11 +29,13 @@ typedef struct {
   zx_value value;
   zx_value pairs;
   zx_value key;
+  zx_value records;
 } ZxJsonReadFrame;
 
 static ZxJsonReadOptions zx_json_read_defaults(void) {
   ZxJsonReadOptions options;
   options.allow_controls = 0;
+  options.retain_source = 0;
   options.on_number = zxv_undefined();
   options.on_object = zxv_undefined();
   options.literal_names = zxv_array();
@@ -47,6 +51,7 @@ static ZxJsonRead zx_json_read_result(ZxJsonDiagnostic diagnostic, zx_value valu
   ZxJsonRead result;
   result.diagnostic = diagnostic;
   result.value = value;
+  result.record = zxv_undefined();
   return result;
 }
 
@@ -88,8 +93,11 @@ static ZxJsonRead zx_json_read(zx_value text, ZxJsonReadOptions *options) {
   ZxJsonReadFrame frames[512];
   int depth = 0;
   zx_value value = zxv_undefined();
+  zx_value record = zxv_undefined();
   ZxJsonDiagnostic diagnostic;
   for (;;) {
+    double start_value = at;
+    record = zxv_undefined();
     double code = zx_json_scan_unit(text, at, length);
     if (code == 123 || code == 91) {
       int object = code == 123;
@@ -110,6 +118,7 @@ static ZxJsonRead zx_json_read(zx_value text, ZxJsonReadOptions *options) {
         frame->value = value;
         frame->pairs = zxv_array();
         frame->key = zxv_undefined();
+        frame->records = options->retain_source ? zxv_object() : zxv_undefined();
         if (object) {
           goto member_key;
         }
@@ -149,8 +158,22 @@ static ZxJsonRead zx_json_read(zx_value text, ZxJsonReadOptions *options) {
                   ? zxv_call2(options->on_number, raw, zxv_boolean(integer))
                   : zxv_number(zxv_as_number(raw));
     }
+    if (options->retain_source) {
+      record = zxv_list(value, code == 123 || code == 91
+                                   ? zxv_object()
+                                   : zx_json_span(text, start_value, at));
+    }
     while (depth) {
       ZxJsonReadFrame *frame = &frames[depth - 1];
+      if (options->retain_source) {
+        zx_value key = frame->object
+                           ? frame->key
+                           : zxv_to_string(zxv_number(zxv_length(frame->value)));
+        zxv_define_property(frame->records, key,
+                            zxv_record("value", record, "writable", zxv_boolean(1),
+                                       "enumerable", zxv_boolean(1), "configurable",
+                                       zxv_boolean(1)));
+      }
       if (frame->object) {
         zxv_method1(frame->pairs, "push", zxv_list(frame->key, value));
         zxv_define_property(frame->value, frame->key,
@@ -167,6 +190,9 @@ static ZxJsonRead zx_json_read(zx_value text, ZxJsonReadOptions *options) {
         at++;
         value = frame->object ? zx_json_read_object(options, frame->pairs, frame->value)
                               : frame->value;
+        if (options->retain_source) {
+          record = zxv_list(value, frame->records);
+        }
         depth--;
         continue;
       }
@@ -190,7 +216,10 @@ static ZxJsonRead zx_json_read(zx_value text, ZxJsonReadOptions *options) {
     if (!depth) {
       at = zx_json_scan_skip(text, at, length);
       if (at == length) {
-        return zx_json_read_result(zx_json_scan_error(ZX_JSON_OK, at), value);
+        ZxJsonRead result =
+            zx_json_read_result(zx_json_scan_error(ZX_JSON_OK, at), value);
+        result.record = record;
+        return result;
       }
       diagnostic = zx_json_scan_error(ZX_JSON_EXTRA, at);
       goto invalid;
