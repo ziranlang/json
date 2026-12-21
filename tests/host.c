@@ -1,0 +1,153 @@
+#include "../host.h"
+#include "zx/heap.h"
+#include "zx/builtin_ids.h"
+#include <assert.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+static unsigned calls;
+
+static ZxValue callback(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t n) {
+  (void)r;
+  (void)self;
+  (void)args;
+  (void)n;
+  calls++;
+  return zx_number(123);
+}
+
+static ZxValue read_text(ZxRuntime *r, const char *text) {
+  ZiranJsonHostResult result = ziran_json_host_read(r, zx_utf8(r, text));
+  assert(!result.error);
+  return result.value;
+}
+
+static void same_number(ZxRuntime *r, double number) {
+  ZiranJsonHostResult written = ziran_json_host_write(r, zx_number(number));
+  assert(!written.error);
+  ZiranJsonHostResult read = ziran_json_host_read(r, written.value);
+  assert(!read.error && read.value.type == ZX_NUMBER);
+  uint64_t expected, actual;
+  memcpy(&expected, &number, sizeof expected);
+  memcpy(&actual, &read.value.number, sizeof actual);
+  assert(expected == actual);
+}
+
+int main(void) {
+  ZxRuntime r = {0};
+  ZxValue data = read_text(&r, "{\"a\":1,\"nested\":[true,false,null,\"a\\u0000b\"],"
+                               "\"__proto__\":4,\"a\":2,\"constructor\":5}");
+  assert(data.type == ZX_OBJECT && data.heap->length == 4);
+  assert(data.heap->items[0].number == 2);
+  assert(data.heap->items[2].number == 4);
+  assert(data.heap->items[3].number == 5);
+  assert(data.heap->data == NULL);
+  ZxValue nested = data.heap->items[1];
+  assert(nested.type == ZX_ARRAY && nested.heap->length == 4);
+  assert(nested.heap->items[3].heap->length == 3);
+  assert(nested.heap->items[3].heap->text[1] == 0);
+  ZiranJsonHostResult encoded = ziran_json_host_write(&r, data);
+  assert(!encoded.error);
+  assert(!ziran_json_host_read(&r, encoded.value).error);
+
+  /* Cross the reader's small-object staging limit, then replace duplicates. */
+  char large[4096];
+  size_t at = 0;
+  large[at++] = '{';
+  for (int i = 0; i < 150; i++) {
+    at += (size_t)snprintf(large + at, sizeof large - at, "%s\"k%d\":%d", i ? "," : "",
+                           i, i);
+  }
+  at += (size_t)snprintf(large + at, sizeof large - at, ",\"k1\":-1,\"k149\":-149}");
+  data = read_text(&r, large);
+  assert(data.heap->length == 150 && data.heap->data == NULL);
+  assert(data.heap->items[1].number == -1);
+  assert(data.heap->items[149].number == -149);
+
+  const char *invalid[] = {"",          " ",   "[1,]",     "{\"a\":}", "01",
+                           "1.",        "1e",  "1e+",      "-",        "true false",
+                           "\"\\u12\"", "NaN", "Infinity", "1e400",    "\"a\nb\""};
+  for (size_t i = 0; i < sizeof invalid / sizeof *invalid; i++) {
+    ZiranJsonHostResult bad = ziran_json_host_read(&r, zx_utf8(&r, invalid[i]));
+    assert(bad.error && bad.value.type == ZX_VOID);
+    assert(bad.offset <= strlen(invalid[i]));
+  }
+  assert(ziran_json_host_read(&r, zx_number(1)).error);
+  uint16_t trailing_nul[] = {'0', 0};
+  assert(ziran_json_host_read(&r, zx_string(&r, trailing_nul, 2)).error);
+  const uint16_t units[] = {0xd800, 'x', 0xd83d, 0xde00, 0xdc00, 0};
+  encoded = ziran_json_host_write(&r, zx_string(&r, units, 6));
+  assert(!encoded.error);
+  data = ziran_json_host_read(&r, encoded.value).value;
+  assert(data.heap->length == 6 && !memcmp(data.heap->text, units, sizeof units));
+
+  /* Raw storage traversal must not dispatch callable names or substitute
+   * JavaScript's omission/null rules for unsupported values. */
+  ZxValue fn = zx_native_closure(&r, callback, NULL, 0);
+  ZxValue key = zx_utf8(&r, "toJSON");
+  data = zx_object(&r, &key, &fn, 1);
+  assert(ziran_json_host_write(&r, data).error && calls == 0);
+  ZxValue accessor = zx_object(&r, NULL, NULL, 0);
+  ZxValue descriptor_key = zx_utf8(&r, "get");
+  ZxValue descriptor = zx_object(&r, &descriptor_key, &fn, 1);
+  ZxValue define_args[] = {accessor, zx_utf8(&r, "field"), descriptor};
+  assert(
+      zx_truth(zx_call(&r, zx_builtin(&r, ZX_BUILTIN_REFLECT_DEFINE), define_args, 3)));
+  assert(ziran_json_host_write(&r, accessor).error && calls == 0);
+  data.heap->items[0] = data;
+  assert(ziran_json_host_write(&r, data).error);
+  data = zx_array(&r, &fn, 1);
+  assert(ziran_json_host_write(&r, data).error && calls == 0);
+  data.heap->items[0] = zx_void();
+  assert(ziran_json_host_write(&r, data).error);
+  assert(ziran_json_host_write(&r, zx_void()).error);
+  assert(ziran_json_host_write(&r, zx_number(NAN)).error);
+  assert(ziran_json_host_write(&r, zx_number(INFINITY)).error);
+  key = zx_number(1);
+  ZxValue item = zx_number(2);
+  assert(ziran_json_host_write(&r, zx_object(&r, &key, &item, 1)).error);
+
+  double edges[] = {0,         -0.0,
+                    1,         -1,
+                    1e-6,      1e21,
+                    0x1p-1074, 0x1.fffffffffffffp1023,
+                    0x1p-1022, 9007199254740991.0};
+  for (size_t i = 0; i < sizeof edges / sizeof *edges; i++) {
+    same_number(&r, edges[i]);
+  }
+  uint64_t bits = 123456789;
+  for (unsigned i = 0; i < 20000; i++) {
+    bits = bits * UINT64_C(6364136223846793005) + 1;
+    double number;
+    memcpy(&number, &bits, sizeof number);
+    if (isfinite(number)) {
+      same_number(&r, number);
+    }
+    if (!(i % 128)) {
+      zx_collect(&r);
+    }
+  }
+  char deep[1028];
+  memset(deep, '[', 512);
+  deep[512] = '0';
+  memset(deep + 513, ']', 512);
+  deep[1025] = 0;
+  data = read_text(&r, deep);
+  assert(!ziran_json_host_write(&r, data).error);
+  memmove(deep + 1, deep, 1026);
+  deep[0] = '[';
+  deep[1026] = ']';
+  deep[1027] = 0;
+  assert(ziran_json_host_read(&r, zx_utf8(&r, deep)).error);
+  item = zx_number(0);
+  for (unsigned i = 0; i < 513; i++) {
+    item = zx_array(&r, &item, 1);
+  }
+  assert(ziran_json_host_write(&r, item).error);
+  zx_dispose(&r);
+  puts("Raw JSON host codec: grammar, storage, callbacks, cycles, depth, 20000 "
+       "binary64 round trips passed");
+  return 0;
+}

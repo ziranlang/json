@@ -129,3 +129,26 @@ Local verification on 2026-12-16:
 These are local checks, not CI, full JSON decoder conformance, or browser
 verification of every frontend. Native raw-span compatibility providers remain
 separate from the portable scanner and retain their existing contract.
+
+## Raw host data codec
+
+The native runtime JSON parser/writer was reviewed again for the runtime-neutral
+extraction. Reuse its strict UTF-16 grammar, bounded iterative container traversal,
+string escape decoder, key cache and known-text SIMD scanning in `host.c`. Remove
+reviver/source-record handling, raw JSON branding, JavaScript exception selection,
+toJSON/replacer dispatch, getter-aware reads, enumeration rules and conversion.
+The existing BSD-3-Clause implementation stays in its owning JSON module. No
+external source is imported; the upstream assessments above remain applicable.
+
+The host adapter uses counted runtime strings and raw record/array slots. It
+returns value/error/offset rather than selecting a source-language error class.
+Callers decode protocol bytes and choose diagnostics and failure behavior.
+Duplicate names retain their first storage position and final value. Finite
+binary64 numbers round through the existing value-free math decimal/digit cores;
+scientific notation avoids host locale and source-language formatting thresholds.
+Unsupported values, nonfinite numbers, non-text member names, cycles and excessive
+nesting return errors rather than omission, conversion or callback execution.
+`tests/host.c` exercises storage and callback isolation, grammar/error boundaries,
+large records, counted strings, nesting limits and binary64 round trips. This
+host adapter is separate from the portable JavaScript compatibility API, whose
+native and web consumers execute the same C99 ZX bodies.

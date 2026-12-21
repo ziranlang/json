@@ -61,3 +61,12 @@ whitespace, digits, hexadecimal digits, single-character escapes and the number
 grammar with a distinct status for a missing integer, fraction or exponent
 digit. Both native readers, this provider and the ZX runtime's `JSON.parse`,
 use it and keep their own values, messages and error positions.
+
+`host.h` exposes the native raw-data boundary as `ziran_json_host_read` and
+`ziran_json_host_write`. Both return `{value, error, offset}`; an absent error
+means success. Read offsets count UTF-16 units. The caller decodes UTF-8 and
+handles failures. Records preserve raw storage order and the last value for
+duplicate names. Numbers must fit finite binary64. Writing reads raw slots,
+never getters or callbacks; unsupported values and cycles fail explicitly.
+This interface supplies host configuration and protocol handling without
+implementing any language's JSON standard library in the runner.

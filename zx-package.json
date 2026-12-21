@@ -4,7 +4,8 @@
   "license": "BSD-3-Clause",
   "description": "Copy, merge and patch JSON objects.",
   "dependencies": {
-    "ziran/text": "d07db29b134316318f6d9aa3f6715bc9a2b42dae"
+    "ziran/text": "d07db29b134316318f6d9aa3f6715bc9a2b42dae",
+    "ziran/math": "4039659bd479086f75d8bb061895a5360918ef2b"
   },
   "entries": {
     "json": {
@@ -35,7 +36,9 @@
       "lex.h",
       "scan.h",
       "strings.h",
-      "reader.h"
+      "reader.h",
+      "host.h",
+      "host.c"
     ]
   },
   "assets": [
