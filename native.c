@@ -1,5 +1,6 @@
 #include "zx/json.h"
 #include "zx/heap.h"
+#include "host.h"
 #include "lex.h"
 #include "ziran_json.h"
 
@@ -412,8 +413,8 @@ size_t zx_json_element_at(const ZxHeap *text, size_t at, size_t index) {
 }
 
 static ZxValue decoded_string(ZxRuntime *r, const uint16_t *text, size_t length) {
-  ZxValue result = zx_json_parse(r, zx_string(r, text, length), 1);
-  return zx_get(r, result, zx_utf8(r, "value"));
+  ZiranJsonHostResult result = ziran_json_host_read(r, zx_string(r, text, length));
+  return result.error ? zx_void() : result.value;
 }
 
 int zx_json_string_bytes(ZxRuntime *r, const ZxHeap *text, size_t at,
@@ -500,8 +501,12 @@ static ZxValue object_members(ZxRuntime *r, ZxValue self, const ZxValue *args,
     size_t key_end = string_end(text, at);
     size_t start = zx_json_skip_space(text, zx_json_skip_space(text, key_end) + 1);
     size_t end = value_end(text, start);
-    ZxValue name = zx_json_parse(r, zx_string(r, text->text + at, key_end - at), 0);
-    ZxValue values[] = {name, zx_string(r, text->text + start, end - start)};
+    ZiranJsonHostResult name =
+        ziran_json_host_read(r, zx_string(r, text->text + at, key_end - at));
+    if (name.error) {
+      zx_error("json.objectMembers could not decode a validated member name");
+    }
+    ZxValue values[] = {name.value, zx_string(r, text->text + start, end - start)};
     zx_set(r, members, zx_number((double)members.heap->length),
            zx_object(r, keys, values, 2));
     at = zx_json_skip_space(text, end);

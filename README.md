@@ -59,8 +59,8 @@ provider used by C consumers such as Mesh. It is independent of the portable
 TS surface. `lex.h` holds the RFC 8259 lexical rules on UTF-16 code units:
 whitespace, digits, hexadecimal digits, single-character escapes and the number
 grammar with a distinct status for a missing integer, fraction or exponent
-digit. Both native readers, this provider and the ZX runtime's `JSON.parse`,
-use it and keep their own values, messages and error positions.
+digit. Both native readers, this provider and the JavaScript compatibility
+adapter use it and keep their own values, messages and error positions.
 
 `host.h` exposes the native raw-data boundary as `ziran_json_host_read` and
 `ziran_json_host_write`. Both return `{value, error, offset}`; an absent error
@@ -70,3 +70,7 @@ duplicate names. Numbers must fit finite binary64. Writing reads raw slots,
 never getters or callbacks; unsupported values and cycles fail explicitly.
 This interface supplies host configuration and protocol handling without
 implementing any language's JSON standard library in the runner.
+
+The native provider decodes raw member names and escaped byte strings through
+this codec. Its raw-span APIs still retain number spellings independently of
+binary64 conversion, including values outside the host codec's finite range.
