@@ -458,6 +458,8 @@ ZiranJsonHostResult ziran_json_host_read(ZxRuntime *r, ZxValue input) {
 typedef struct {
   uint16_t *text;
   size_t length, capacity;
+  ZiranJsonHostNumberFormat number_format;
+  void *number_context;
 } Writer;
 
 static void reserve(Writer *w, size_t extra) {
@@ -560,13 +562,33 @@ static void quoted(Writer *w, ZxValue value) {
 
 /* Scientific notation is an RFC number spelling, independent of locale or
  * a source language's fixed/exponent thresholds. Preserve negative zero. */
-static void number_text(Writer *w, double value) {
+static int number_text(Writer *w, double value) {
+  if (w->number_format) {
+    char text[128];
+    size_t length = w->number_format(w->number_context, value, text, sizeof text);
+    if (!length || length >= sizeof text) {
+      return 0;
+    }
+    uint16_t units[128];
+    for (size_t i = 0; i < length; i++) {
+      units[i] = (unsigned char)text[i];
+    }
+    size_t at = 0, integer_end;
+    if (ziran_json_number(units, length, &at, &integer_end) != ZIRAN_JSON_NUMBER_OK ||
+        at != length) {
+      return 0;
+    }
+    reserve(w, length);
+    memcpy(w->text + w->length, units, length * sizeof *units);
+    w->length += length;
+    return 1;
+  }
   if (signbit(value)) {
     put(w, '-');
   }
   if (value == 0) {
     put(w, '0');
-    return;
+    return 1;
   }
   char digits[18];
   int point;
@@ -595,6 +617,7 @@ static void number_text(Writer *w, double value) {
       put(w, (unsigned char)reversed[--length]);
     }
   }
+  return 1;
 }
 
 typedef struct {
@@ -602,8 +625,10 @@ typedef struct {
   size_t next;
 } WriteFrame;
 
-ZiranJsonHostResult ziran_json_host_write(ZxRuntime *r, ZxValue input) {
-  Writer w = {0};
+ZiranJsonHostResult
+ziran_json_host_write_number_format(ZxRuntime *r, ZxValue input,
+                                    ZiranJsonHostNumberFormat format, void *context) {
+  Writer w = {.number_format = format, .number_context = context};
   WriteFrame frames[JSON_DEPTH_LIMIT + 1];
   size_t depth = 0;
   const char *error = NULL;
@@ -636,7 +661,10 @@ ZiranJsonHostResult ziran_json_host_write(ZxRuntime *r, ZxValue input) {
     } else if (value.type == ZX_STRING) {
       quoted(&w, value);
     } else if (value.type == ZX_NUMBER && isfinite(value.number)) {
-      number_text(&w, value.number);
+      if (!number_text(&w, value.number)) {
+        error = "number formatter did not produce one RFC 8259 number";
+        break;
+      }
     } else if (value.type == ZX_BOOLEAN) {
       ascii(&w, value.number ? "true" : "false");
     } else if (value.type == ZX_NULL) {
@@ -678,4 +706,8 @@ ZiranJsonHostResult ziran_json_host_write(ZxRuntime *r, ZxValue input) {
   ZxValue result = error ? zx_void() : zx_string(r, w.text, w.length);
   free(w.text);
   return (ZiranJsonHostResult){result, error, 0};
+}
+
+ZiranJsonHostResult ziran_json_host_write(ZxRuntime *r, ZxValue input) {
+  return ziran_json_host_write_number_format(r, input, NULL, NULL);
 }

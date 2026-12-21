@@ -16,6 +16,17 @@ typedef struct {
   size_t offset;
 } ZiranJsonHostResult;
 
+/* A protocol may select its number spelling through this scalar formatter.
+ * Return the byte count without a terminator, or zero on failure. The output
+ * must fit capacity and contain exactly one RFC 8259 number representing the
+ * input. No replacement text is used on failure. */
+typedef size_t (*ZiranJsonHostNumberFormat)(void *context, double number, char *text,
+                                            size_t capacity);
+
+ZiranJsonHostResult ziran_json_host_write_number_format(ZxRuntime *, ZxValue data,
+                                                        ZiranJsonHostNumberFormat,
+                                                        void *context);
+
 ZiranJsonHostResult ziran_json_host_read(ZxRuntime *, ZxValue text);
 ZiranJsonHostResult ziran_json_host_write(ZxRuntime *, ZxValue data);
 #endif

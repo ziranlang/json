@@ -35,8 +35,38 @@ static void same_number(ZxRuntime *r, double number) {
   assert(expected == actual);
 }
 
+static size_t fixture_number(void *context, double number, char *text,
+                             size_t capacity) {
+  assert(number == 1000);
+  const char *spelling = context;
+  size_t length = strlen(spelling);
+  if (length >= capacity) {
+    return capacity;
+  }
+  memcpy(text, spelling, length);
+  return length;
+}
+
 int main(void) {
   ZxRuntime r = {0};
+  ZiranJsonHostResult formatted = ziran_json_host_write_number_format(
+      &r, zx_number(1000), fixture_number, "1000.0");
+  assert(!formatted.error && formatted.value.heap->length == 6);
+  assert(read_text(&r, "1000.0").number == 1000);
+  assert(ziran_json_host_read(&r, formatted.value).value.number == 1000);
+  assert(ziran_json_host_write(&r, zx_number(1000)).value.heap->length == 3);
+  const char *bad_format[] = {"", "NaN", "1 0", " 1", "1 ", "1,0", "01", "+1", "1e"};
+  for (size_t i = 0; i < sizeof bad_format / sizeof *bad_format; i++) {
+    formatted = ziran_json_host_write_number_format(&r, zx_number(1000), fixture_number,
+                                                    (void *)bad_format[i]);
+    assert(formatted.error && formatted.value.type == ZX_VOID);
+  }
+  char oversized[129];
+  memset(oversized, '1', sizeof oversized - 1);
+  oversized[sizeof oversized - 1] = 0;
+  assert(ziran_json_host_write_number_format(&r, zx_number(1000), fixture_number,
+                                             oversized)
+             .error);
   ZxValue data = read_text(&r, "{\"a\":1,\"nested\":[true,false,null,\"a\\u0000b\"],"
                                "\"__proto__\":4,\"a\":2,\"constructor\":5}");
   assert(data.type == ZX_OBJECT && data.heap->length == 4);

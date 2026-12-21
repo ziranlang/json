@@ -71,6 +71,12 @@ never getters or callbacks; unsupported values and cycles fail explicitly.
 This interface supplies host configuration and protocol handling without
 implementing any language's JSON standard library in the runner.
 
+`ziran_json_host_write_number_format` accepts an explicit scalar formatter for
+protocols that require an exact number spelling. The formatter receives the
+number and a bounded byte buffer; its output must be one complete RFC number
+representing that input. Invalid or oversized output fails without substitution.
+The ordinary writer keeps its scientific spelling and preserves negative zero.
+
 The native provider decodes raw member names and escaped byte strings through
 this codec. Its raw-span APIs still retain number spellings independently of
 binary64 conversion, including values outside the host codec's finite range.
