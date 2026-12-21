@@ -28,5 +28,8 @@ ZiranJsonHostResult ziran_json_host_write_number_format(ZxRuntime *, ZxValue dat
                                                         void *context);
 
 ZiranJsonHostResult ziran_json_host_read(ZxRuntime *, ZxValue text);
+/* The same raw reader with full IEEE 754 conversion: valid decimal overflow
+ * produces signed infinity. Bare Infinity and NaN remain invalid RFC tokens. */
+ZiranJsonHostResult ziran_json_host_read_binary64(ZxRuntime *, ZxValue text);
 ZiranJsonHostResult ziran_json_host_write(ZxRuntime *, ZxValue data);
 #endif

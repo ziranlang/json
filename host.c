@@ -53,6 +53,7 @@ typedef struct {
   ZxValue keys[64];
   ZxValue pending_keys[64], pending_values[64];
   size_t pending_count;
+  int finite_numbers;
 } Parser;
 
 static void *memory(size_t n) {
@@ -266,7 +267,7 @@ static ZxValue number(Parser *p) {
   }
   double value = ziran_decimal(digits, count, exponent);
   free(digits);
-  if (!isfinite(value)) {
+  if (p->finite_numbers && !isfinite(value)) {
     return fail(p, "number outside binary64 range");
   }
   return zx_number(negative ? -value : value);
@@ -442,17 +443,28 @@ static ZxValue parse_value(Parser *p) {
   return p->error ? zx_void() : result;
 }
 
-ZiranJsonHostResult ziran_json_host_read(ZxRuntime *r, ZxValue input) {
+static ZiranJsonHostResult read_numbers(ZxRuntime *r, ZxValue input, int finite) {
   if (input.type != ZX_STRING) {
     return (ZiranJsonHostResult){zx_void(), "expected text", 0};
   }
-  Parser p = {.runtime = r, .text = input.heap->text, .length = input.heap->length};
+  Parser p = {.runtime = r,
+              .text = input.heap->text,
+              .length = input.heap->length,
+              .finite_numbers = finite};
   ZxValue result = parse_value(&p);
   skip(&p);
   if (!p.error && p.at != p.length) {
     fail(&p, "unexpected trailing input");
   }
   return (ZiranJsonHostResult){p.error ? zx_void() : result, p.error, p.at};
+}
+
+ZiranJsonHostResult ziran_json_host_read(ZxRuntime *r, ZxValue input) {
+  return read_numbers(r, input, 1);
+}
+
+ZiranJsonHostResult ziran_json_host_read_binary64(ZxRuntime *r, ZxValue input) {
+  return read_numbers(r, input, 0);
 }
 
 typedef struct {

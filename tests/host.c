@@ -49,6 +49,19 @@ static size_t fixture_number(void *context, double number, char *text,
 
 int main(void) {
   ZxRuntime r = {0};
+  ZiranJsonHostResult wide =
+      ziran_json_host_read_binary64(&r, zx_utf8(&r, "[1e400,-1e400,-0,1e-4000]"));
+  assert(!wide.error && wide.value.type == ZX_ARRAY && wide.value.heap->length == 4);
+  ZxValue *numbers = wide.value.heap->items;
+  assert(isinf(numbers[0].number) && !signbit(numbers[0].number));
+  assert(isinf(numbers[1].number) && signbit(numbers[1].number));
+  assert(numbers[2].number == 0 && signbit(numbers[2].number));
+  assert(numbers[3].number == 0 && !signbit(numbers[3].number));
+  assert(ziran_json_host_read(&r, zx_utf8(&r, "[1e400]")).error);
+  const char *bad_wide[] = {"Infinity", "-Infinity", "NaN", "1e400x", "[1e400,]"};
+  for (size_t i = 0; i < sizeof bad_wide / sizeof *bad_wide; i++) {
+    assert(ziran_json_host_read_binary64(&r, zx_utf8(&r, bad_wide[i])).error);
+  }
   ZiranJsonHostResult formatted = ziran_json_host_write_number_format(
       &r, zx_number(1000), fixture_number, "1000.0");
   assert(!formatted.error && formatted.value.heap->length == 6);

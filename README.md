@@ -66,7 +66,10 @@ adapter use it and keep their own values, messages and error positions.
 `ziran_json_host_write`. Both return `{value, error, offset}`; an absent error
 means success. Read offsets count UTF-16 units. The caller decodes UTF-8 and
 handles failures. Records preserve raw storage order and the last value for
-duplicate names. Numbers must fit finite binary64. Writing reads raw slots,
+duplicate names. Numbers must fit finite binary64. The explicit
+`ziran_json_host_read_binary64` reader instead converts valid decimal overflow
+to signed infinity, using the same parser and numeric core; bare Infinity and
+NaN remain invalid JSON. Writing reads raw slots,
 never getters or callbacks; unsupported values and cycles fail explicitly.
 This interface supplies host configuration and protocol handling without
 implementing any language's JSON standard library in the runner.
