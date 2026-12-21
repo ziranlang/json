@@ -166,9 +166,8 @@ static ZxJsonRead zx_json_read(zx_value text, ZxJsonReadOptions *options) {
     while (depth) {
       ZxJsonReadFrame *frame = &frames[depth - 1];
       if (options->retain_source) {
-        zx_value key = frame->object
-                           ? frame->key
-                           : zxv_to_string(zxv_number(zxv_length(frame->value)));
+        zx_value key =
+            frame->object ? frame->key : zx_json_index(zxv_length(frame->value));
         zxv_define_property(frame->records, key,
                             zxv_record("value", record, "writable", zxv_boolean(1),
                                        "enumerable", zxv_boolean(1), "configurable",
