@@ -5,7 +5,7 @@
   "description": "Copy, merge and patch JSON objects.",
   "dependencies": {
     "ziran/text": "36598bf949aca3b064d7bd66d022afbe58ac1916",
-    "ziran/math": "3e06d3057c67f6824dec03104398c2caa687f490"
+    "ziran/math": "bb31c0e8c218284d3176a470028165bd48bd1cf7"
   },
   "entries": {
     "json": {
