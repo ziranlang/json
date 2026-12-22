@@ -78,7 +78,8 @@ implementing any language's JSON standard library in the runner.
 protocols that require an exact number spelling. The formatter receives the
 number and a bounded byte buffer; its output must be one complete RFC number
 representing that input. Invalid or oversized output fails without substitution.
-The ordinary writer keeps its scientific spelling and preserves negative zero.
+The ordinary writer spells numbers as `JSON.stringify` does, for example `42`,
+`0.5` and `1e+21`, and keeps the sign of negative zero (`-0`).
 
 The native provider decodes raw member names and escaped byte strings through
 this codec. Its raw-span APIs still retain number spellings independently of

@@ -572,8 +572,9 @@ static void quoted(Writer *w, ZxValue value) {
   put(w, '"');
 }
 
-/* Scientific notation is an RFC number spelling, independent of locale or
- * a source language's fixed/exponent thresholds. Preserve negative zero. */
+/* Shortest digits that read back as the same number, spelled as JSON writers of
+ * most languages do: an exponent only from 1e21 up and below 1e-6. The text does
+ * not depend on the locale. Negative zero stays negative. */
 static int number_text(Writer *w, double value) {
   if (w->number_format) {
     char text[128];
@@ -605,29 +606,31 @@ static int number_text(Writer *w, double value) {
   char digits[18];
   int point;
   int count = ziran_shortest_digits(fabs(value), digits, &point);
-  put(w, (unsigned char)digits[0]);
-  if (count > 1) {
-    put(w, '.');
-    for (int i = 1; i < count; i++) {
-      put(w, (unsigned char)digits[i]);
+  int scientific = point > 21 || point <= -6;
+  int whole = scientific ? 1 : point;
+  if (whole <= 0) {
+    ascii(w, "0.");
+    for (int i = whole; i < 0; i++) {
+      put(w, '0');
     }
   }
-  int exponent = point - 1;
-  if (exponent) {
+  for (int i = 0; i < count || i < whole; i++) {
+    if (i == whole && i) {
+      put(w, '.');
+    }
+    put(w, i < count ? (unsigned char)digits[i] : '0');
+  }
+  if (scientific) {
+    int exponent = abs(point - 1);
     put(w, 'e');
-    if (exponent < 0) {
-      put(w, '-');
-      exponent = -exponent;
+    put(w, point > 0 ? '+' : '-');
+    if (exponent >= 100) {
+      put(w, (uint16_t)('0' + exponent / 100));
     }
-    char reversed[3];
-    int length = 0;
-    do {
-      reversed[length++] = (char)('0' + exponent % 10);
-      exponent /= 10;
-    } while (exponent);
-    while (length) {
-      put(w, (unsigned char)reversed[--length]);
+    if (exponent >= 10) {
+      put(w, (uint16_t)('0' + exponent / 10 % 10));
     }
+    put(w, (uint16_t)('0' + exponent % 10));
   }
   return 1;
 }

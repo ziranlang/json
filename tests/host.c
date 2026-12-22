@@ -35,6 +35,11 @@ static void same_number(ZxRuntime *r, double number) {
   assert(expected == actual);
 }
 
+static void spelled(ZxRuntime *r, double number, const char *text) {
+  ZiranJsonHostResult written = ziran_json_host_write(r, zx_number(number));
+  assert(!written.error && zx_same_value(written.value, zx_utf8(r, text)));
+}
+
 static size_t fixture_number(void *context, double number, char *text,
                              size_t capacity) {
   assert(number == 1000);
@@ -67,7 +72,30 @@ int main(void) {
   assert(!formatted.error && formatted.value.heap->length == 6);
   assert(read_text(&r, "1000.0").number == 1000);
   assert(ziran_json_host_read(&r, formatted.value).value.number == 1000);
-  assert(ziran_json_host_write(&r, zx_number(1000)).value.heap->length == 3);
+  const struct {
+    double number;
+    const char *text;
+  } spellings[] = {
+      {42, "42"},
+      {120, "120"},
+      {0.5, "0.5"},
+      {-1.25, "-1.25"},
+      {0, "0"},
+      {-0.0, "-0"},
+      {1e20, "100000000000000000000"},
+      {1e21, "1e+21"},
+      {1.5e300, "1.5e+300"},
+      {1e-6, "0.000001"},
+      {1e-7, "1e-7"},
+      {-1.25e-10, "-1.25e-10"},
+      {5e-324, "5e-324"},
+      {9007199254740992.0, "9007199254740992"},
+      {123456.789, "123456.789"},
+      {0.1 + 0.2, "0.30000000000000004"},
+  };
+  for (size_t i = 0; i < sizeof spellings / sizeof *spellings; i++) {
+    spelled(&r, spellings[i].number, spellings[i].text);
+  }
   const char *bad_format[] = {"", "NaN", "1 0", " 1", "1 ", "1,0", "01", "+1", "1e"};
   for (size_t i = 0; i < sizeof bad_format / sizeof *bad_format; i++) {
     formatted = ziran_json_host_write_number_format(&r, zx_number(1000), fixture_number,
