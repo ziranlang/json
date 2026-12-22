@@ -25,5 +25,12 @@ static Value read(Value context, Value args) {
 }
 
 static void zx_module_init(void) {
+  zxv_type_source(
+      "export interface ReadOptions { allowControls?: boolean; onNumber?: "
+      "(text: string, integer: boolean) => any; onObject?: (pairs: [ string, "
+      "any ][]) => any; literals?: string[]; onLiteral?: (text: string) => any; "
+      "}\n"
+      "export declare const read: (text: string, options?: ReadOptions) => { "
+      "ok: boolean; code: string; offset: number; value: any; };\n");
   zxv_export("read", zxv_bind(read, zx_null()));
 }

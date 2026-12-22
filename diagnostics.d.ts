@@ -1,2 +1,6 @@
 // Generated from the ZX01 image descriptor table.
-export declare function validate(...args: any[]): any;
+export declare function validate(arg0: string): {
+  ok: boolean;
+  code: string;
+  offset: number;
+};
