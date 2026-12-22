@@ -1,6 +1,7 @@
 #ifndef ZIRAN_JSON_READER_H
 #define ZIRAN_JSON_READER_H
 
+#include "bytes.h"
 #include "scan.h"
 #include "strings.h"
 
@@ -26,6 +27,7 @@ typedef struct {
 
 typedef struct {
   int object;
+  int inherited;
   zx_value value;
   zx_value pairs;
   zx_value key;
@@ -44,7 +46,8 @@ static ZxJsonReadOptions zx_json_read_defaults(void) {
 }
 
 static int zx_json_read_callback(zx_value value) {
-  return !zxv_equal(value, zxv_undefined()) && !zxv_equal(value, zxv_null());
+  int type = zxv_value_type(value);
+  return type != ZXV_UNDEFINED && type != ZXV_NULL;
 }
 
 static ZxJsonRead zx_json_read_result(ZxJsonDiagnostic diagnostic, zx_value value) {
@@ -62,23 +65,321 @@ static zx_value zx_json_read_object(ZxJsonReadOptions *options, zx_value pairs,
              : value;
 }
 
-static int zx_json_read_literal(zx_value text, double length, double *at,
-                                ZxJsonReadOptions *options, zx_value *value) {
-  double count = zxv_length(options->literal_names);
+static zx_value zx_json_read_number(ZxJsonReadOptions *options,
+                                    const unsigned char *bytes, size_t length) {
+  size_t at = bytes[0] == '-';
+  int integer = 1;
+  if (!zx_json_read_callback(options->on_number) && length - at < 16) {
+    double value = 0;
+    for (; at < length && bytes[at] >= '0'; at++) {
+      if (bytes[at] > '9') {
+        break;
+      }
+      value = value * 10 + (bytes[at] - '0');
+    }
+    if (at == length) {
+      return zxv_number(bytes[0] == '-' ? -value : value);
+    }
+  }
+  zx_value raw = zxv_string_from_utf8(bytes, (unsigned)length);
+  if (!zx_json_read_callback(options->on_number)) {
+    return zxv_number(zxv_as_number(raw));
+  }
+  for (at = 0; at < length; at++) {
+    if (bytes[at] == '.' || (bytes[at] | 32) == 'e') {
+      integer = 0;
+    }
+  }
+  return zxv_call2(options->on_number, raw, zxv_boolean(integer));
+}
+
+static int zx_json_byte_digit(unsigned code) {
+  return code >= '0' && code <= '9';
+}
+
+static size_t zx_json_byte_skip(const unsigned char *bytes, size_t at) {
+  for (;; at++) {
+    unsigned c = bytes[at];
+    if (c > ' ' || (c != ' ' && c != '\n' && c != '\r' && c != '\t')) {
+      return at;
+    }
+  }
+}
+
+/* The end of a number, or AT where none starts. */
+static size_t zx_json_byte_number(const unsigned char *bytes, size_t at) {
+  size_t start = at;
+  if (bytes[at] == '-') {
+    at++;
+  }
+  if (bytes[at] == '0') {
+    at++;
+  } else if (zx_json_byte_digit(bytes[at])) {
+    do {
+      at++;
+    } while (zx_json_byte_digit(bytes[at]));
+  } else {
+    return start;
+  }
+  if (bytes[at] == '.' && zx_json_byte_digit(bytes[at + 1])) {
+    at += 2;
+    while (zx_json_byte_digit(bytes[at])) {
+      at++;
+    }
+  }
+  if ((bytes[at] | 32) == 'e') {
+    size_t exponent = at + 1;
+    if (bytes[exponent] == '+' || bytes[exponent] == '-') {
+      exponent++;
+    }
+    if (zx_json_byte_digit(bytes[exponent])) {
+      do {
+        exponent++;
+      } while (zx_json_byte_digit(bytes[exponent]));
+      at = exponent;
+    }
+  }
+  return at;
+}
+
+static int zx_json_byte_word(const unsigned char *bytes, const char *word) {
+  for (int i = 0; word[i]; i++) {
+    if (bytes[i] != (unsigned char)word[i]) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* Names repeat from record to record and from document to document, mostly in
+ * the same order. A short ASCII name met again is the text made for it before. */
+enum { ZX_JSON_NAMES = 64, ZX_JSON_NAME_ROOM = 40 };
+
+typedef struct {
+  size_t length; /* 0 for an empty slot */
+  int next;      /* the slot of the name that followed it last time */
+  int read;      /* the document that last asked what objects inherit */
+  int inherited; /* every object already has a field of this name */
+  unsigned char bytes[ZX_JSON_NAME_ROOM];
+} ZxJsonName;
+
+static ZxJsonName zx_json_names[ZX_JSON_NAMES];
+static zx_value zx_json_name_texts[ZX_JSON_NAMES];
+static int zx_json_first_name, zx_json_reads;
+
+typedef struct {
+  const unsigned char *bytes;
+  size_t length;
+  ZxJsonReadOptions *options;
+  int form;
+  size_t at;
+  ZxJsonCode code; /* what the last string scan found */
+  int unsettled;   /* it may have lost a surrogate; settle the bytes first */
+} ZxJsonReader;
+
+static int zx_json_same_bytes(const unsigned char *a, const unsigned char *b,
+                              size_t length) {
+  size_t at = 0;
+  for (; at + 4 <= length; at += 4) {
+    if (*(const uint32_t *)(a + at) != *(const uint32_t *)(b + at)) {
+      return 0;
+    }
+  }
+  for (; at < length; at++) {
+    if (a[at] != b[at]) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* The unit after a backslash and u at AT, or -1 without four hexadecimal digits. */
+static int zx_json_byte_unit(const unsigned char *bytes, size_t at) {
+  int unit = 0;
+  for (int i = 0; i < 4; i++) {
+    unsigned c = bytes[at + i], low = c | 32;
+    if (zx_json_byte_digit(c)) {
+      unit = unit * 16 + (c - '0');
+    } else if (low >= 'a' && low <= 'f') {
+      unit = unit * 16 + (low - 'a' + 10);
+    } else {
+      return -1;
+    }
+  }
+  return unit;
+}
+
+/* The rest of a string from AT, where something other than plain ASCII stands.
+ * Checks and copies at once; no escape is shorter than the bytes it stands for. */
+static zx_value zx_json_read_rich(ZxJsonReader *in, size_t start, size_t at) {
+  const unsigned char *bytes = in->bytes;
+  size_t length = in->length, used = at - start, room = 1024, fault = start - 1;
+  unsigned char block[1024];
+  unsigned char *heap = NULL, *out = block;
+  int lone = 0;
+  ZxJsonCode code = ZX_JSON_STRING_END;
+  zx_value text = zxv_undefined();
+  if (used + 16 > room) {
+    room = used * 2 + 1024;
+    out = heap = zx_json_memory(NULL, room);
+  }
+  memcpy(out, bytes + start, used);
+  for (;;) {
+    if (used + 16 > room) {
+      room *= 2;
+      if (heap) {
+        heap = zx_json_memory(heap, room);
+      } else {
+        heap = zx_json_memory(NULL, room);
+        memcpy(heap, block, used);
+      }
+      out = heap;
+    }
+    size_t limit = at + room - used - 16;
+    size_t run =
+        zx_json_copy_run(out + used, bytes, at, limit < length ? limit : length);
+    used += run - at;
+    at = run;
+    if (used + 16 > room) {
+      continue;
+    }
+    unsigned c = bytes[at];
+    if (c == '"') {
+      break;
+    }
+    if (at == length) {
+      goto done;
+    }
+    if (c != '\\') {
+      if (c < 32 && !in->options->allow_controls) {
+        fault = at;
+        code = ZX_JSON_CONTROL;
+        goto done;
+      }
+      out[used++] = (unsigned char)c;
+      at++;
+      continue;
+    }
+    if (at + 1 == length) {
+      goto done;
+    }
+    c = bytes[at + 1];
+    if (c != 'u') {
+      unsigned plain = c == 'n'                            ? 10
+                       : c == '"' || c == '\\' || c == '/' ? c
+                       : c == 't'                          ? 9
+                       : c == 'r'                          ? 13
+                       : c == 'b'                          ? 8
+                       : c == 'f'                          ? 12
+                                                           : 0;
+      if (!plain) {
+        fault = at;
+        code = ZX_JSON_ESCAPE;
+        goto done;
+      }
+      out[used++] = (unsigned char)plain;
+      at += 2;
+      continue;
+    }
+    int unit = zx_json_byte_unit(bytes, at + 2);
+    if (unit < 0) {
+      fault = at + 1;
+      code = ZX_JSON_UNICODE_ESCAPE;
+      goto done;
+    }
+    at += 6;
+    if (unit >= 0xd800 && unit < 0xdc00 && bytes[at] == '\\' && bytes[at + 1] == 'u') {
+      int low = zx_json_byte_unit(bytes, at + 2);
+      if (low >= 0xdc00 && low < 0xe000) {
+        unit = 0x10000 + ((unit - 0xd800) << 10) + (low - 0xdc00);
+        at += 6;
+      }
+    }
+    lone |= unit >= 0xd800 && unit < 0xe000;
+    used += zx_text_utf8_sequence((unsigned)unit, out + used);
+  }
+  code = ZX_JSON_OK;
+  fault = at + 1;
+  text = lone                        ? zx_json_units_text(out, used)
+         : in->form == ZX_JSON_UNITS ? zx_json_range_text(out, used)
+                                     : zxv_string_from_utf8(out, (unsigned)used);
+  /* U+FFFD may stand for a surrogate that the runtime's encoding lost. */
+  if (in->form == ZX_JSON_LOOSE && zxv_find(text, zxv_char(0xfffd), 0) >= 0) {
+    in->unsettled = 1;
+  }
+done:
+  if (heap) {
+    free(heap);
+  }
+  in->at = fault;
+  in->code = code;
+  return text;
+}
+
+/* Read the string at the opening quote and move past it. */
+static zx_value zx_json_read_string(ZxJsonReader *in) {
+  const unsigned char *bytes = in->bytes;
+  size_t start = in->at + 1, at = zx_json_run(bytes, start, in->length);
+  if (bytes[at] != '"') {
+    return zx_json_read_rich(in, start, at);
+  }
+  in->at = at + 1;
+  in->code = ZX_JSON_OK;
+  return zxv_string_from_utf8(bytes + start, (unsigned)(at - start));
+}
+
+/* Read a member name; gives its place among the known names, or -1 with the name
+ * in TEXT. */
+static int zx_json_read_name(ZxJsonReader *in, zx_value *text) {
+  const unsigned char *body = in->bytes + in->at + 1;
+  size_t length = zx_json_run(in->bytes, in->at + 1, in->length) - in->at - 1;
+  int known = body[length] == '"' && length > 0 && length <= ZX_JSON_NAME_ROOM;
+  int slot = known ? (int)(length * 7 + body[0] * 5 + body[length - 1] * 3) &
+                         (ZX_JSON_NAMES - 1)
+                   : -1;
+  ZxJsonName *name = &zx_json_names[known ? slot : 0];
+  if (known && name->length == length &&
+      zx_json_same_bytes(name->bytes, body, length)) {
+    in->at += length + 2;
+    in->code = ZX_JSON_OK;
+    return slot;
+  }
+  *text = zx_json_read_string(in);
+  if (known) {
+    memcpy(name->bytes, body, length);
+    name->length = length;
+    name->read = 0;
+    zx_json_name_texts[slot] = *text;
+  }
+  return slot;
+}
+
+/* A setter, a read-only field or __proto__ may be waiting on Object.prototype
+ * for a plain write, so a name found there is defined instead. */
+static void zx_json_define(zx_value object, zx_value key, zx_value value) {
+  zxv_define_property(object, key,
+                      zxv_record("value", value, "writable", zxv_boolean(1),
+                                 "enumerable", zxv_boolean(1), "configurable",
+                                 zxv_boolean(1)));
+}
+
+static int zx_json_read_literal(ZxJsonReader *in, zx_value *value) {
+  zx_value names = in->options->literal_names;
+  double count = zxv_length(names);
   for (double i = 0; i < count; i++) {
-    zx_value name = zxv_get(options->literal_names, zxv_number(i));
-    double size = zxv_length(name), cursor = 0;
+    zx_value name = zxv_get(names, zxv_number(i));
+    size_t size = (size_t)zxv_length(name), cursor = 0;
     if (!size) {
       continue;
     }
-    while (cursor < size && *at + cursor < length &&
-           zxv_char_code(name, cursor) == zxv_char_code(text, *at + cursor)) {
+    while (cursor < size &&
+           zxv_char_code(name, (double)cursor) == in->bytes[in->at + cursor]) {
       cursor++;
     }
     if (cursor == size) {
-      *at += size;
-      *value = zx_json_read_callback(options->on_literal)
-                   ? zxv_call1(options->on_literal, name)
+      in->at += size;
+      *value = zx_json_read_callback(in->options->on_literal)
+                   ? zxv_call1(in->options->on_literal, name)
                    : name;
       return 1;
     }
@@ -87,166 +388,297 @@ static int zx_json_read_literal(zx_value text, double length, double *at,
 }
 
 /* The same bounded nonempty-container contract as scan.h. No recursive C calls,
- * whole-document prescan, or second encoded representation is needed. */
-static ZxJsonRead zx_json_read(zx_value text, ZxJsonReadOptions *options) {
-  double length = zxv_length(text), at = zx_json_scan_skip(text, 0, length);
+ * whole-document prescan, or second encoded representation is needed. A call
+ * costs as much as reading ten bytes, so the common cases stay in this loop. */
+static ZxJsonRead zx_json_read_bytes(zx_value text, ZxJsonBytes *source,
+                                     ZxJsonReadOptions *options) {
+  const unsigned char *bytes = source->bytes;
+  size_t length = source->length, at = zx_json_byte_skip(bytes, 0);
+  int pairs = zx_json_read_callback(options->on_object);
+  int records = options->retain_source;
+  int literals = zxv_length(options->literal_names) != 0;
+  /* A callback can change what objects inherit while the text is read. */
+  int hooks = pairs || literals || zx_json_read_callback(options->on_number);
   ZxJsonReadFrame frames[512];
-  int depth = 0;
-  zx_value value = zxv_undefined();
-  zx_value record = zxv_undefined();
-  ZxJsonDiagnostic diagnostic;
+  ZxJsonReader in;
+  in.bytes = bytes;
+  in.length = length;
+  in.options = options;
+  in.form = source->form;
+  in.unsettled = 0;
+  in.code = ZX_JSON_OK;
+  /* Never 0, which marks a name whose question is open. */
+  int reads = zx_json_reads = (zx_json_reads & 0x3fffffff) + 1;
+  int depth = 0, object = 0, inherited = 0, last_name = -1;
+  zx_value holder = zxv_undefined(), key = zxv_undefined();
+  zx_value value = zxv_undefined(), record = zxv_undefined();
+  unsigned c = bytes[at];
+  ZxJsonCode code;
   for (;;) {
-    double start_value = at;
-    record = zxv_undefined();
-    double code = zx_json_scan_unit(text, at, length);
-    if (code == 123 || code == 91) {
-      int object = code == 123;
-      at = zx_json_scan_skip(text, at + 1, length);
-      value = object ? zxv_object() : zxv_array();
-      if (zx_json_scan_unit(text, at, length) == (object ? 125 : 93)) {
-        at++;
-        if (object) {
+    size_t start_value = at;
+    int container = 0;
+    if (c >= '1' && c <= '9' && !hooks) {
+      double whole = c - '0';
+      size_t end = at + 15;
+      while ((c = bytes[++at]) >= '0' && c <= '9' && at < end) {
+        whole = whole * 10 + (c - '0');
+      }
+      if (c == '.' || c == 'e' || c == 'E' || (c >= '0' && c <= '9')) {
+        size_t start = start_value;
+        at = zx_json_byte_number(bytes, start);
+        value = zx_json_read_number(options, bytes + start, at - start);
+        c = bytes[at];
+      } else {
+        value = zxv_number(whole);
+      }
+    } else if (c == '"') {
+      in.at = at;
+      value = zx_json_read_string(&in);
+      at = in.at;
+      if (in.code != ZX_JSON_OK) {
+        code = in.code;
+        goto invalid;
+      }
+      c = bytes[at];
+    } else if (c == '{' || c == '[') {
+      container = 1;
+      int opened = c == '{';
+      value = opened ? zxv_object() : zxv_array();
+      c = bytes[++at];
+      if (c <= ' ') {
+        at = zx_json_byte_skip(bytes, at);
+        c = bytes[at];
+      }
+      if (c == (opened ? '}' : ']')) {
+        c = bytes[++at];
+        if (opened && pairs) {
           value = zx_json_read_object(options, zxv_array(), value);
         }
       } else {
         if (depth == 512) {
-          diagnostic = zx_json_scan_error(ZX_JSON_DEPTH, at);
+          code = ZX_JSON_DEPTH;
           goto invalid;
         }
         ZxJsonReadFrame *frame = &frames[depth++];
         frame->object = object;
-        frame->value = value;
-        frame->pairs = zxv_array();
-        frame->key = zxv_undefined();
-        frame->records = options->retain_source ? zxv_object() : zxv_undefined();
+        frame->inherited = inherited;
+        frame->value = holder;
+        frame->key = key;
+        if (pairs) {
+          frame->pairs = zxv_array();
+        }
+        if (records) {
+          frame->records = zxv_object();
+        }
+        object = opened;
+        holder = value;
         if (object) {
+          last_name = -1;
           goto member_key;
         }
         continue;
       }
-    } else if (code == 34) {
-      double start = at;
-      diagnostic =
-          zx_json_scan_string_options(text, length, &at, options->allow_controls);
-      if (diagnostic.code != ZX_JSON_OK) {
-        goto invalid;
-      }
-      value = zx_json_decode_string(text, start, at);
-    } else if (zx_json_scan_literal(text, length, &at, "true")) {
+    } else if (c == 't' && zx_json_byte_word(bytes + at, "true")) {
       value = zxv_boolean(1);
-    } else if (zx_json_scan_literal(text, length, &at, "false")) {
+      c = bytes[at += 4];
+    } else if (c == 'f' && zx_json_byte_word(bytes + at, "false")) {
       value = zxv_boolean(0);
-    } else if (zx_json_scan_literal(text, length, &at, "null")) {
+      c = bytes[at += 5];
+    } else if (c == 'n' && zx_json_byte_word(bytes + at, "null")) {
       value = zxv_null();
-    } else if (zx_json_read_literal(text, length, &at, options, &value)) {
-      /* Extension spellings must precede number parsing, e.g. -Infinity. */
+      c = bytes[at += 4];
     } else {
-      double start = at;
-      if (!zx_json_scan_number(text, length, &at)) {
-        diagnostic = zx_json_scan_error(ZX_JSON_VALUE, at);
-        goto invalid;
-      }
-      zx_value raw = zx_json_span(text, start, at);
-      int integer = 1;
-      for (double i = start; i < at; i++) {
-        double unit = zxv_char_code(text, i);
-        if (unit == 46 || unit == 101 || unit == 69) {
-          integer = 0;
+      /* Extension spellings must precede number parsing, e.g. -Infinity. */
+      in.at = at;
+      if (literals && zx_json_read_literal(&in, &value)) {
+        at = in.at;
+      } else {
+        size_t end = zx_json_byte_number(bytes, at);
+        if (end == at) {
+          code = ZX_JSON_VALUE;
+          goto invalid;
         }
+        value = zx_json_read_number(options, bytes + at, end - at);
+        at = end;
       }
-      value = zx_json_read_callback(options->on_number)
-                  ? zxv_call2(options->on_number, raw, zxv_boolean(integer))
-                  : zxv_number(zxv_as_number(raw));
+      c = bytes[at];
     }
-    if (options->retain_source) {
-      record = zxv_list(value, code == 123 || code == 91
-                                   ? zxv_object()
-                                   : zx_json_span(text, start_value, at));
+    if (records) {
+      record = zxv_list(
+          value, container ? zxv_object()
+                           : zx_json_range_text(bytes + start_value, at - start_value));
     }
     while (depth) {
-      ZxJsonReadFrame *frame = &frames[depth - 1];
-      if (options->retain_source) {
-        zx_value key =
-            frame->object ? frame->key : zx_json_index(zxv_length(frame->value));
-        zxv_define_property(frame->records, key,
-                            zxv_record("value", record, "writable", zxv_boolean(1),
-                                       "enumerable", zxv_boolean(1), "configurable",
-                                       zxv_boolean(1)));
+      if (records) {
+        zx_json_define(frames[depth - 1].records,
+                       object ? key : zx_json_index(zxv_length(holder)), record);
       }
-      if (frame->object) {
-        zxv_method1(frame->pairs, "push", zxv_list(frame->key, value));
-        zxv_define_property(frame->value, frame->key,
-                            zxv_record("value", value, "writable", zxv_boolean(1),
-                                       "enumerable", zxv_boolean(1), "configurable",
-                                       zxv_boolean(1)));
+      if (!object) {
+        zxv_append(holder, value);
       } else {
-        zxv_method1(frame->value, "push", value);
-      }
-      at = zx_json_scan_skip(text, at, length);
-      double close = frame->object ? 125 : 93;
-      code = zx_json_scan_unit(text, at, length);
-      if (code == close) {
-        at++;
-        value = frame->object ? zx_json_read_object(options, frame->pairs, frame->value)
-                              : frame->value;
-        if (options->retain_source) {
-          record = zxv_list(value, frame->records);
+        if (pairs) {
+          zxv_append(frames[depth - 1].pairs, zxv_list(key, value));
         }
-        depth--;
-        continue;
+        if (inherited) {
+          zx_json_define(holder, key, value);
+        } else {
+          zxv_set(holder, key, value);
+        }
       }
-      if (code != 44) {
-        diagnostic = zx_json_scan_error(ZX_JSON_COMMA, at);
+      if (c <= ' ') {
+        at = zx_json_byte_skip(bytes, at);
+        c = bytes[at];
+      }
+      if (c == ',') {
+        size_t comma = at;
+        c = bytes[++at];
+        if (c <= ' ') {
+          at = zx_json_byte_skip(bytes, at);
+          c = bytes[at];
+        }
+        if (c == (object ? '}' : ']')) {
+          code = object ? ZX_JSON_TRAILING_OBJECT_COMMA : ZX_JSON_TRAILING_ARRAY_COMMA;
+          at = comma;
+          goto invalid;
+        }
+        if (object) {
+          goto member_key;
+        }
+        break;
+      }
+      if (c != (object ? '}' : ']')) {
+        code = ZX_JSON_COMMA;
         goto invalid;
       }
-      double comma = at;
-      at = zx_json_scan_skip(text, at + 1, length);
-      if (zx_json_scan_unit(text, at, length) == close) {
-        diagnostic = zx_json_scan_error(frame->object ? ZX_JSON_TRAILING_OBJECT_COMMA
-                                                      : ZX_JSON_TRAILING_ARRAY_COMMA,
-                                        comma);
-        goto invalid;
+      c = bytes[++at];
+      ZxJsonReadFrame *frame = &frames[--depth];
+      value =
+          object && pairs ? zx_json_read_object(options, frame->pairs, holder) : holder;
+      if (records) {
+        record = zxv_list(value, frame->records);
       }
-      if (frame->object) {
-        goto member_key;
-      }
-      break;
+      object = frame->object;
+      inherited = frame->inherited;
+      holder = frame->value;
+      key = frame->key;
     }
     if (!depth) {
-      at = zx_json_scan_skip(text, at, length);
+      at = zx_json_byte_skip(bytes, at);
       if (at == length) {
-        ZxJsonRead result =
-            zx_json_read_result(zx_json_scan_error(ZX_JSON_OK, at), value);
+        if (in.unsettled) {
+          source->form = ZX_JSON_DOUBTED;
+        }
+        ZxJsonRead result = zx_json_read_result(
+            zx_json_scan_error(ZX_JSON_OK, zxv_length(text)), value);
         result.record = record;
         return result;
       }
-      diagnostic = zx_json_scan_error(ZX_JSON_EXTRA, at);
+      code = ZX_JSON_EXTRA;
       goto invalid;
     }
     continue;
 
   member_key:
-    if (zx_json_scan_unit(text, at, length) != 34) {
-      diagnostic = zx_json_scan_error(ZX_JSON_KEY, at);
+    if (c != '"') {
+      code = ZX_JSON_KEY;
       goto invalid;
     }
-    double start = at;
-    diagnostic =
-        zx_json_scan_string_options(text, length, &at, options->allow_controls);
-    if (diagnostic.code != ZX_JSON_OK) {
+    /* Names mostly come in the order of the last object. */
+    int slot = last_name < 0 ? zx_json_first_name : zx_json_names[last_name].next;
+    ZxJsonName *name = &zx_json_names[slot];
+    size_t size = name->length;
+    if (size && at + size + 2 < length && bytes[at + 1 + size] == '"' &&
+        zx_json_same_bytes(name->bytes, bytes + at + 1, size)) {
+      at += size + 2;
+    } else {
+      in.at = at;
+      slot = zx_json_read_name(&in, &key);
+      at = in.at;
+      if (in.code != ZX_JSON_OK) {
+        code = in.code;
+        goto invalid;
+      }
+      name = &zx_json_names[slot < 0 ? 0 : slot];
+      if (slot >= 0 && last_name < 0) {
+        zx_json_first_name = slot;
+      } else if (slot >= 0) {
+        zx_json_names[last_name].next = slot;
+      }
+    }
+    last_name = slot;
+    if (slot < 0) {
+      inherited = hooks || zxv_property_has(zxv_object(), key);
+    } else {
+      key = zx_json_name_texts[slot];
+      if (name->read != reads) {
+        name->inherited = zxv_property_has(zxv_object(), key);
+        name->read = reads;
+      }
+      inherited = name->inherited || hooks;
+    }
+    c = bytes[at];
+    if (c <= ' ') {
+      at = zx_json_byte_skip(bytes, at);
+      c = bytes[at];
+    }
+    if (c != ':') {
+      code = ZX_JSON_COLON;
       goto invalid;
     }
-    frames[depth - 1].key = zx_json_decode_string(text, start, at);
-    at = zx_json_scan_skip(text, at, length);
-    if (zx_json_scan_unit(text, at, length) != 58) {
-      diagnostic = zx_json_scan_error(ZX_JSON_COLON, at);
-      goto invalid;
+    c = bytes[++at];
+    if (c <= ' ') {
+      at = zx_json_byte_skip(bytes, at);
+      c = bytes[at];
     }
-    at = zx_json_scan_skip(text, at + 1, length);
   }
 
 invalid:
-  return zx_json_read_result(diagnostic, zxv_undefined());
+  return zx_json_read_result(zx_json_scan_error(code, zx_json_units_before(bytes, at)),
+                             zxv_undefined());
+}
+
+typedef struct {
+  zx_value text;
+  ZxJsonBytes source;
+  ZxJsonReadOptions *options;
+  ZxJsonRead result;
+} ZxJsonReadCall;
+
+static zx_value zx_json_read_protected(zx_value state, zx_value unused) {
+  (void)unused;
+  ZxJsonReadCall *call = (ZxJsonReadCall *)(uintptr_t)zxv_as_number(state);
+  call->result = zx_json_read_bytes(call->text, &call->source, call->options);
+  return zxv_undefined();
+}
+
+static ZxJsonRead zx_json_read(zx_value text, ZxJsonReadOptions *options) {
+  ZxJsonReadCall call;
+  call.text = text;
+  call.source = zx_json_bytes(text);
+  call.options = options;
+  if (zx_json_read_callback(options->on_number) ||
+      zx_json_read_callback(options->on_object) ||
+      zx_json_read_callback(options->on_literal)) {
+    /* Callbacks run once, so nothing may be read twice. */
+    if (call.source.form == ZX_JSON_LOOSE) {
+      zx_json_bytes_settle(&call.source, text);
+    }
+    /* A callback may throw past this call, which still has to free the bytes. */
+    zx_value outcome = zxv_protect(
+        zxv_bind(zx_json_read_protected, zxv_number((double)(uintptr_t)&call)));
+    free(call.source.bytes);
+    if (!zxv_truth(zxv_get(outcome, zxv_number(0)))) {
+      zxv_throw(zxv_get(outcome, zxv_number(1)));
+    }
+    return call.result;
+  }
+  call.result = zx_json_read_bytes(text, &call.source, options);
+  if (call.source.form == ZX_JSON_DOUBTED) {
+    zx_json_bytes_settle(&call.source, text);
+    call.result = zx_json_read_bytes(text, &call.source, options);
+  }
+  free(call.source.bytes);
+  return call.result;
 }
 
 #endif

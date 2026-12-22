@@ -19,12 +19,7 @@ static zx_value zx_json_index(double index) {
 }
 
 static zx_value zx_json_span(zx_value text, double start, double end) {
-  ZxRope rope;
-  zx_rope_init(&rope);
-  for (double at = start; at < end; at++) {
-    zx_rope_append(&rope, zxv_char((unsigned int)zxv_char_code(text, at)));
-  }
-  return zx_rope_build(&rope);
+  return zxv_units(text, start, end - start);
 }
 
 static unsigned zx_json_hex_value(unsigned code) {

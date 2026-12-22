@@ -35,6 +35,7 @@
       "ziran_json.h",
       "lex.h",
       "scan.h",
+      "bytes.h",
       "strings.h",
       "reader.h",
       "host.h",
