@@ -72,6 +72,7 @@ int main(void) {
   assert(!formatted.error && formatted.value.heap->length == 6);
   assert(read_text(&r, "1000.0").number == 1000);
   assert(ziran_json_host_read(&r, formatted.value).value.number == 1000);
+
   const struct {
     double number;
     const char *text;
@@ -93,6 +94,7 @@ int main(void) {
       {123456.789, "123456.789"},
       {0.1 + 0.2, "0.30000000000000004"},
   };
+
   for (size_t i = 0; i < sizeof spellings / sizeof *spellings; i++) {
     spelled(&r, spellings[i].number, spellings[i].text);
   }
@@ -164,8 +166,8 @@ int main(void) {
   ZxValue descriptor_key = zx_utf8(&r, "get");
   ZxValue descriptor = zx_object(&r, &descriptor_key, &fn, 1);
   ZxValue define_args[] = {accessor, zx_utf8(&r, "field"), descriptor};
-  assert(
-      zx_truth(zx_call(&r, zx_builtin(&r, ZX_BUILTIN_PROPERTY_DEFINE), define_args, 3)));
+  assert(zx_truth(
+      zx_call(&r, zx_builtin(&r, ZX_BUILTIN_PROPERTY_DEFINE), define_args, 3)));
   assert(ziran_json_host_write(&r, accessor).error && calls == 0);
   data.heap->items[0] = data;
   assert(ziran_json_host_write(&r, data).error);
