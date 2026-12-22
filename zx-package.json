@@ -38,6 +38,7 @@
       "bytes.h",
       "strings.h",
       "reader.h",
+      "tree.h",
       "host.h",
       "host.c"
     ]
