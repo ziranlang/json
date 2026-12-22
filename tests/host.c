@@ -137,7 +137,7 @@ int main(void) {
   ZxValue descriptor = zx_object(&r, &descriptor_key, &fn, 1);
   ZxValue define_args[] = {accessor, zx_utf8(&r, "field"), descriptor};
   assert(
-      zx_truth(zx_call(&r, zx_builtin(&r, ZX_BUILTIN_REFLECT_DEFINE), define_args, 3)));
+      zx_truth(zx_call(&r, zx_builtin(&r, ZX_BUILTIN_PROPERTY_DEFINE), define_args, 3)));
   assert(ziran_json_host_write(&r, accessor).error && calls == 0);
   data.heap->items[0] = data;
   assert(ziran_json_host_write(&r, data).error);
