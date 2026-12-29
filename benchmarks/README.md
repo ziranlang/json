@@ -272,3 +272,30 @@ each comparison, 15,544 then 15,648 KiB. Node checked all six documents.
 Serialized output matched byte for byte before and after on both runtimes.
 The mixed profile still spends 490,815 of 856,987 bytecode reads in the
 main parser loop. Instruction counts do not measure web wall time.
+
+### Compact objects, integer arrays and string scanning
+
+Matched against `69cb06d` on Alpha. Run the distinct harness above in both
+orders. Each process now also reports the mean of its five adjacent batches
+to reduce rounding. The last column pools those four process means per image
+(240 parses per large input and 4,800 small). The middle columns retain the
+per-order medians in µs, before → after. Identical runner and inputs within
+each comparison. Output rows matched byte for byte and passed Node.
+
+| Fixture | ABBA | BAAB | Mean µs before → after |
+|---|---:|---:|---:|
+| ASCII | 750 → 667 | 833 → 667 | 792 → 688 |
+| Unicode | 1083 → 1000 | 1167 → 1000 | 1129 → 996 |
+| Long Unicode | 1000 → 833 | 1000 → 833 | 979 → 863 |
+| Escaped | 1667 → 1500 | 1708 → 1500 | 1692 → 1479 |
+| Mixed | 2083 → 1708 | 2167 → 1750 | 2163 → 1717 |
+| Small mixed | 37.50 → 37.50 | 37.50 → 35.42 | 36.88 → 36.25 |
+
+The streaming reader uses a 64 KiB byte-pair table initialized on first
+string scan, outside warmed timings. Whole-process peak RSS reached 15,520
+KiB for both images in ABBA and 15,604 KiB for both in BAAB. This measurement
+cannot resolve the table's storage cost. Compact keys include the closing
+quote and colon in two word comparisons. Complete integer arrays avoid a
+frame after the depth check. Web bytecode reads fell from 382,593 to 186,807
+for long Unicode and 856,987 to 562,705 for mixed. Small inputs still use
+the separate tree reader and showed no consistent improvement.

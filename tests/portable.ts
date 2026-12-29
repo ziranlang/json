@@ -299,3 +299,59 @@ for (const pad of [0, 1, 2, 3, 1007, 1019, 1020, 1021, 1024, 2049]) {
     );
   }
 }
+
+// Predicted compact keys must match through the quote and colon. Complete
+// integer arrays can be nested, or switch to the general grammar mid-run.
+for (const text of [
+  '[{"ab":1,"abc":2,"abcd":3,"abcde":4,"abcdef":5},{"ab":0,"abc":1,"abcd":2,"abcde":3,"abcdef":4}]',
+  '[{"ab":1},{"abc":2},{"ab" : 3},{"ab":\n4},{"ab":5,"ab":6}]',
+  '[{"ab":1},{"ab":',
+  '[{"ab":1},{"ab" 4}]',
+  '[{"ab":1},{"ab":2,}]',
+  '[{"ab":1},{"ab":2,"__proto__":[1,-2],"next":4}]',
+  '[{"id":[1,-2],"next":[-0]},{"id":[3,-4],"next":[0,-1,2e4]}]',
+  "[[1,2],[-0,-1,2],[-3.5],[1,2,3, 4],[5,6,7 ,8]]",
+  "[[1,2],[-0,]]",
+  "[[1,2],[-]]",
+  "[1,2]3",
+  "[1,2,03]",
+  "[1,2,3-4]",
+  "[1,2,1234567890123456]",
+  "[1,-2,3e-]",
+  "[1,2,-0.25]",
+  "[1,-2,3] ",
+  "[".repeat(512) + "1,-2" + "]".repeat(512)
+]) {
+  const result = read(text, {});
+  const expected = validate(text);
+  if (result.code !== expected.code || result.offset !== expected.offset) {
+    throw "compact syntax";
+  }
+  console.log(
+    JSON.stringify([text, result.ok ? JSON.stringify(result.value) : "invalid"])
+  );
+}
+if (1 / read("[1,-0]", {}).value[1] !== -Infinity) {
+  throw "final signed zero";
+}
+if (read("[".repeat(513) + "1" + "]".repeat(513), {}).code !== "depth") {
+  throw "compact depth";
+}
+for (let lane = 0; lane < 32; lane++) {
+  const head = '["' + "x".repeat(32 + lane);
+  for (const tail of [
+    '",123456789]',
+    '\\n🍵",123456789]',
+    String.fromCharCode(lane) + '",123456789]'
+  ]) {
+    const text = head + tail;
+    const result = read(text, {});
+    const expected = validate(text);
+    if (result.code !== expected.code || result.offset !== expected.offset) {
+      throw "pair scan";
+    }
+    console.log(
+      JSON.stringify([text, result.ok ? JSON.stringify(result.value) : "invalid"])
+    );
+  }
+}

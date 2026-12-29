@@ -62,18 +62,52 @@ static inline size_t zx_json_run(const unsigned char *bytes, size_t at, size_t e
   return at;
 }
 
-/* Ordinary UTF-8 bytes, including continuation bytes, need no decoding
- * until a backslash. A high bit rules out each ASCII delimiter. */
-static size_t zx_json_text_run(const unsigned char *bytes, size_t at, size_t end) {
-  while (at + 4 <= end) {
-    uint32_t four = *(const uint32_t *)(bytes + at);
-    uint32_t marks = ((four - 0x20202020u) | ((four ^ 0x22222222u) - 0x01010101u) |
-                      ((four ^ 0x5c5c5c5cu) - 0x01010101u)) &
-                     ~four & 0x80808080u;
-    if (marks) {
-      return at + (marks & 0x80 ? 0 : marks & 0x8000 ? 1 : marks & 0x800000 ? 2 : 3);
+/* In a UTF-8 string the only special bytes are ASCII. A pair maps to
+ * zero, or to the one-based position of its first special byte. */
+static unsigned char zx_json_stops[65536];
+
+static void zx_json_init_stops(void) {
+  unsigned char row[256];
+  memset(row, 0, sizeof row);
+  memset(row, 1, 32);
+  row['"'] = row['\\'] = 1;
+  for (unsigned i = 0; i < 256; i++) {
+    unsigned char *to = zx_json_stops + i * 256;
+    if (row[i]) {
+      memset(to, 2, 256);
+      memset(to, 1, 32);
+      to['"'] = to['\\'] = 1;
+    } else {
+      memcpy(to, row, 256);
     }
-    at += 4;
+  }
+}
+
+static size_t zx_json_text_run(const unsigned char *bytes, size_t at, size_t end) {
+  size_t start = at;
+  const unsigned char *stops = zx_json_stops;
+  if (!stops[0]) {
+    zx_json_init_stops();
+  }
+  while (at + 8 <= end) {
+    const uint16_t *p = (const uint16_t *)(bytes + at);
+    unsigned a = stops[p[0]], b = stops[p[1]], c = stops[p[2]], d = stops[p[3]];
+    if (a | b | c | d) {
+      return at + (a ? a - 1 : b ? b + 1 : c ? c + 3 : d + 5);
+    }
+    at += 8;
+    /* Most short strings end in the first two groups. Only run the wide
+     * loop after those groups, avoiding a second scan of small values. */
+    if (at - start >= 16) {
+      while (at + 16 <= end) {
+        const uint16_t *q = (const uint16_t *)(bytes + at);
+        if (stops[q[0]] | stops[q[1]] | stops[q[2]] | stops[q[3]] | stops[q[4]] |
+            stops[q[5]] | stops[q[6]] | stops[q[7]]) {
+          break;
+        }
+        at += 16;
+      }
+    }
   }
   while (at < end) {
     unsigned c = bytes[at];

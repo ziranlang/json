@@ -103,8 +103,8 @@ static size_t zx_json_number_tail(const unsigned char *bytes, size_t at) {
 }
 
 /* Consume consecutive integer array elements up to the first item needing
- * the general reader. Commit only when the following comma and the next
- * number are visible, leaving the last item and all diagnostics to the loop. */
+ * the general reader. Return either the closing bracket or the start of
+ * the next uncommitted item, leaving all diagnostics to the main loop. */
 static size_t zx_json_integer_run(const unsigned char *bytes, size_t start,
                                   zx_value holder) {
   for (;;) {
@@ -125,6 +125,10 @@ static size_t zx_json_integer_run(const unsigned char *bytes, size_t start,
         value = value * 10 + (c - '0');
       }
     }
+    if (c == ']') {
+      zxv_append(holder, zxv_number(start == first ? value : -value));
+      return at;
+    }
     if (c != ',' || (bytes[at + 1] - '0' >= 10u && bytes[at + 1] != '-')) {
       return start;
     }
@@ -142,7 +146,7 @@ typedef struct {
   int next;      /* the slot of the name that followed it last time */
   int read;      /* the document that last asked what objects inherit */
   int inherited; /* every object already has a field of this name */
-  unsigned char bytes[ZX_JSON_NAME_ROOM];
+  unsigned char bytes[ZX_JSON_NAME_ROOM + 2];
 } ZxJsonName;
 
 static ZxJsonName zx_json_names[ZX_JSON_NAMES];
@@ -367,6 +371,8 @@ static int zx_json_read_name(ZxJsonReader *in, zx_value *text) {
   *text = zx_json_read_string(in);
   if (known) {
     memcpy(name->bytes, body, length);
+    name->bytes[length] = '"';
+    name->bytes[length + 1] = ':';
     name->length = length;
     name->read = 0;
     zx_json_name_texts[slot] = *text;
@@ -510,6 +516,16 @@ static ZxJsonRead zx_json_read_bytes(zx_value text, ZxJsonBytes *source,
           code = ZX_JSON_DEPTH;
           goto invalid;
         }
+        /* A complete integer array needs no stack frame. The depth limit
+         * still applies before consuming its first item. */
+        if (!opened && !hooks && !records && (c - '0' < 10u || c == '-')) {
+          at = zx_json_integer_run(bytes, at, value);
+          c = bytes[at];
+          if (c == ']') {
+            c = bytes[++at];
+            goto complete_value;
+          }
+        }
         ZxJsonReadFrame *frame = &frames[depth++];
         frame->object = object;
         frame->inherited = inherited;
@@ -526,10 +542,6 @@ static ZxJsonRead zx_json_read_bytes(zx_value text, ZxJsonBytes *source,
         if (object) {
           last_name = -1;
           goto member_key;
-        }
-        if (!hooks && !records && (c - '0' < 10u || c == '-')) {
-          at = zx_json_integer_run(bytes, at, holder);
-          c = bytes[at];
         }
         continue;
       }
@@ -554,6 +566,15 @@ static ZxJsonRead zx_json_read_bytes(zx_value text, ZxJsonBytes *source,
         goto number;
       }
       c = bytes[at];
+    }
+  complete_value:
+    /* With ordinary data properties a compact comma/quote pair goes
+     * straight to the next member. Hooks and source maps need the full path. */
+    if (object && c == ',' && bytes[at + 1] == '"' && !inherited && !hooks &&
+        !records) {
+      zxv_set(holder, key, value);
+      c = bytes[++at];
+      goto member_key;
     }
     if (records) {
       /* Only text encoded unit by unit can contain surrogate byte sequences.
@@ -657,6 +678,23 @@ static ZxJsonRead zx_json_read_bytes(zx_value text, ZxJsonBytes *source,
     int slot = last_name < 0 ? zx_json_first_name : zx_json_names[last_name].next;
     ZxJsonName *name = &zx_json_names[slot];
     size_t size = name->length;
+    /* In compact objects, include the quote and colon in the name match. */
+    if (size >= 2 && size <= 6 && at + size + 3 <= length &&
+        *(const uint32_t *)name->bytes == *(const uint32_t *)(bytes + at + 1) &&
+        *(const uint32_t *)(name->bytes + size - 2) ==
+            *(const uint32_t *)(bytes + at + size - 1) &&
+        name->read == reads && !hooks) {
+      last_name = slot;
+      key = zx_json_name_texts[slot];
+      inherited = name->inherited;
+      at += size + 3;
+      c = bytes[at];
+      if (c <= ' ') {
+        at = zx_json_byte_skip(bytes, at);
+        c = bytes[at];
+      }
+      continue;
+    }
     if (size && at + size + 2 < length && bytes[at + 1 + size] == '"' &&
         (size == 4
              ? *(const uint32_t *)name->bytes == *(const uint32_t *)(bytes + at + 1)

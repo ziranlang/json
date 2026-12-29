@@ -38,3 +38,6 @@ for label in times[0]:
     if any(len(group) != 10 for group in samples):
         raise ValueError(label)
     print(label, *(round(statistics.median(group), 2) for group in samples))
+    # Sum five adjacent batches per process to reduce millisecond rounding.
+    print('  process means (us)', *([round(statistics.mean(group[i:i + 5]), 2)
+                                    for i in (0, 5)] for group in samples))
