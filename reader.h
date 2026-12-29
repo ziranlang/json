@@ -204,8 +204,7 @@ static int zx_json_byte_unit(const unsigned char *bytes, size_t at, size_t lengt
   return a && b && c && d ? (a << 12) + (b << 8) + (c << 4) + d - 0x1111 : -1;
 }
 
-/* The rest of a string from AT, where something other than plain ASCII stands.
- * Checks and copies at once; no escape is shorter than the bytes it stands for. */
+/* AT points to the first escape, control byte or end of input. */
 static zx_value zx_json_read_rich(ZxJsonReader *in, size_t start, size_t at) {
   const unsigned char *bytes = in->bytes;
   size_t length = in->length, used = at - start, room = 1024, fault = start - 1;
@@ -232,8 +231,8 @@ static zx_value zx_json_read_rich(ZxJsonReader *in, size_t start, size_t at) {
     }
     if (bytes[at] != '\\' && bytes[at] != '"') {
       size_t limit = at + room - used - 16;
-      size_t run =
-          zx_json_copy_run(out + used, bytes, at, limit < length ? limit : length);
+      size_t run = zx_json_text_run(bytes, at, limit < length ? limit : length);
+      memcpy(out + used, bytes + at, run - at);
       used += run - at;
       at = run;
       if (used + 16 > room) {
@@ -316,7 +315,7 @@ done:
 /* Read the string at the opening quote and move past it. */
 static zx_value zx_json_read_string(ZxJsonReader *in) {
   const unsigned char *bytes = in->bytes;
-  size_t start = in->at + 1, at = zx_json_run(bytes, start, in->length);
+  size_t start = in->at + 1, at = zx_json_text_run(bytes, start, in->length);
   if (bytes[at] != '"') {
     /* Short escaped values recur in records. Compare the original bytes,
      * including the closing quote, within this document and encoding only. */
@@ -339,7 +338,14 @@ static zx_value zx_json_read_string(ZxJsonReader *in) {
   }
   in->at = at + 1;
   in->code = ZX_JSON_OK;
-  return zxv_string_from_utf8(bytes + start, (unsigned)(at - start));
+  if (in->form == ZX_JSON_UNITS) {
+    return zx_json_range_text(bytes + start, at - start);
+  }
+  zx_value text = zxv_string_from_utf8(bytes + start, (unsigned)(at - start));
+  if (in->form == ZX_JSON_LOOSE && zxv_find(text, zxv_char(0xfffd), 0) >= 0) {
+    in->unsettled = 1;
+  }
+  return text;
 }
 
 /* Read a member name; gives its place among the known names, or -1 with the name

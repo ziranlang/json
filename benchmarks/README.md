@@ -236,3 +236,39 @@ fixture went from 944,755 bytecode reads at `3c1dd81` to 561,509. The larger
 gain depends on value repetition. The distinct case includes varied log text
 and IDs to expose the cost of misses. All eight outputs matched. The Go
 stdlib `programs/json.go` fixture also matched `go run` byte for byte.
+
+## Distinct record strings on physical Alpha
+
+Against `592ba91`, the long Unicode web profile spent 383,619 of 444,982
+bytecode reads copying string bytes. The shared reader now scans through
+UTF-8 bytes until a quote, escape or control, decoding unescaped spans
+directly. After an escape, ordinary spans use bulk copies. The long case
+fell to 382,593 total bytecode reads. A discarded eight-byte scan used fewer
+instructions but slowed Alpha's long case from 1083 to 1333 µs.
+
+Build `modules/json/benchmarks/distinct.ts` at each revision as `di0.zx` and
+`di3.zx` under `$TMPDIR`. Run `sh modules/json/benchmarks/alpha.sh di0.zx di3.zx`
+and then reverse the arguments. Use `distinct-profile.ts` with the web
+profiler above. All titles and bodies vary by row. Unicode text combines
+Japanese, Arabic, Latin accents and emoji. Mixed records include escapes,
+nested coordinates, decimals and booleans. The small fixture uses the
+separate plain tree reader.
+
+| Alpha µs/read | ABBA before → after | BAAB before → after | Web bytecode reads before → after |
+|---|---:|---:|---:|
+| ASCII, 160 rows | 833 → 792 | 792 → 750 | 468703 → 448317 |
+| Unicode, 160 | 1333 → 1125 | 1333 → 1167 | 619330 → 538430 |
+| Long Unicode, 24 | 1083 → 1000 | 1083 → 1000 | 444982 → 382593 |
+| Escaped, 256 | 1750 → 1667 | 1667 → 1750 | 801844 → 794533 |
+| Mixed, 128 | 2083 → 2083 | 2083 → 2083 | 898418 → 856987 |
+| Small mixed, 3 | 37.5 → 37.5 | 37.5 → 37.5 | 17855 → 17855 |
+
+Each column uses ten timed batches per image, five per process after a
+warmup batch, 12 reads per batch or 240 for small. Wall time includes
+reading and summing offsets. Output checking and fixture creation are
+outside timing. The escaped case reversed by one millisecond per batch
+(5% slower in BAAB). Peak process RSS was identical across revisions in
+each comparison, 15,544 then 15,648 KiB. Node checked all six documents.
+Serialized output matched byte for byte before and after on both runtimes.
+The mixed profile still spends 490,815 of 856,987 bytecode reads in the
+main parser loop. Instruction counts do not measure web wall time.

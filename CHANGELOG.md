@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Read unescaped Unicode fields directly from the JSON input without an intermediate copy.
 - Preserve the encoded prefix when reading long strings containing NUL or lone surrogates.
 - Reduce portable JSON parsing overhead with number callbacks and source retention.
 - Read numeric arrays and repeated escaped strings faster and avoid recounting long prefixes on syntax errors.

@@ -62,27 +62,25 @@ static inline size_t zx_json_run(const unsigned char *bytes, size_t at, size_t e
   return at;
 }
 
-/* Copy from AT up to a control, a quote or a backslash, or to END, and give that
- * place. Small, so that its few values stay in machine registers. OUT needs room
- * for three bytes more than are copied. */
-static size_t zx_json_copy_run(unsigned char *out, const unsigned char *bytes,
-                               size_t at, size_t end) {
-  for (; at + 4 <= end; at += 4, out += 4) {
+/* Ordinary UTF-8 bytes, including continuation bytes, need no decoding
+ * until a backslash. A high bit rules out each ASCII delimiter. */
+static size_t zx_json_text_run(const unsigned char *bytes, size_t at, size_t end) {
+  while (at + 4 <= end) {
     uint32_t four = *(const uint32_t *)(bytes + at);
     uint32_t marks = ((four - 0x20202020u) | ((four ^ 0x22222222u) - 0x01010101u) |
                       ((four ^ 0x5c5c5c5cu) - 0x01010101u)) &
                      ~four & 0x80808080u;
-    *(uint32_t *)out = four;
     if (marks) {
       return at + (marks & 0x80 ? 0 : marks & 0x8000 ? 1 : marks & 0x800000 ? 2 : 3);
     }
+    at += 4;
   }
-  for (; at < end; at++) {
+  while (at < end) {
     unsigned c = bytes[at];
     if (c < 32 || c == '"' || c == '\\') {
       break;
     }
-    *out++ = (unsigned char)c;
+    at++;
   }
   return at;
 }

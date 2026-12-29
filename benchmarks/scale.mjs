@@ -2,7 +2,21 @@ import fs from "node:fs";
 import assert from "node:assert/strict";
 
 const rows = fs.readFileSync(0, "utf8").trim().split("\n");
-assert.equal(rows.length, 8);
+const labels = rows.map((row) => JSON.parse(row)[0]);
+if (labels[0] === "ascii") {
+  assert.deepEqual(labels, ["ascii", "unicode", "long", "escaped", "mixed", "small"]);
+} else {
+  assert.deepEqual(labels, [
+    "join",
+    "plain",
+    "chunks",
+    "distinct",
+    "mixed",
+    "triple",
+    "nul",
+    "lone"
+  ]);
+}
 for (const row of rows) {
   const [label, text, result] = JSON.parse(row);
   if (label === "nul") {

@@ -273,3 +273,29 @@ for (const tail of [
     JSON.stringify([text, result.ok ? JSON.stringify(result.value) : "invalid"])
   );
 }
+
+// Vary the byte lane of each delimiter and cross the escape buffer boundary
+// with multibyte characters before and after the escape.
+for (const pad of [0, 1, 2, 3, 1007, 1019, 1020, 1021, 1024, 2049]) {
+  const body = "é北🍵" + "x".repeat(pad);
+  for (const tail of [
+    '"}',
+    "\\n" + body + '\\ud83d\\ude00"}',
+    '\\t\ud800"}',
+    '\ufffd\udfff"}',
+    '\u001f"}',
+    '\\u0xz0"}',
+    "\\",
+    ""
+  ]) {
+    const text = '{"北🍵":"' + body + tail;
+    const parsed = read(text, {});
+    const expected = validate(text);
+    if (parsed.offset !== expected.offset || parsed.code !== expected.code) {
+      throw "Unicode diagnostic";
+    }
+    console.log(
+      JSON.stringify([text, parsed.ok ? JSON.stringify(parsed.value) : "invalid"])
+    );
+  }
+}
