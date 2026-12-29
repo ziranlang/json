@@ -143,3 +143,47 @@ builds. Both images used the same native runner. Small differences are
 inconclusive, including the 4.7% slower callback median. The callback case
 streams tokens from a complete string. Chunked transport and retained
 source records were not measured. None of these portable cases reached 10×.
+
+## Chunk assembly and adapter source retention
+
+The JSON reader accepts one complete string. `transport.ts` times joining
+31-UTF-16-unit chunks of the escaped document and parsing the result. This
+includes assembly but excludes splitting, networking and UTF-8 decoding.
+There is no incremental feed API. The other cases use the same 128 mixed
+records, either preserving a source tree through the C adapter, converting
+numbers to original spellings with a callback, or doing both.
+
+Build `modules/json/benchmarks/transport.ts` before and after as above, then run
+
+```sh
+python3 modules/json/benchmarks/compare.py "$TMPDIR/tr0.zx" "$TMPDIR/tr2.zx" modules/json/benchmarks/transport.mjs
+```
+
+Use `transport-profile.ts` with `count.mjs` for the separate web profile.
+The baseline spent 53,504 bytecode accesses rescanning source spans with
+retention and 66,816 in property definitions with both options. The reader
+now reuses the number spelling and checks inherited fields after callbacks
+so ordinary keys can be assigned directly to the value and source maps.
+
+| Linux native runner, median µs/read | bf4b69b | After | Speedup |
+|---|---:|---:|---:|
+| Assemble chunks and parse | 1125 | 1167 | 0.96× |
+| Retain source tree | 2042 | 1500 | 1.36× |
+| Number callback | 1375 | 917 | 1.50× |
+| Retain and call back | 2500 | 1542 | 1.62× |
+
+Same alternating process order and batch sizes as above. Peak RSS was
+15,416 and 15,672 KiB before and 15,672 KiB in both after runs. The chunk
+case uses neither option. Its difference is half a millisecond per batch
+on a shared host with a millisecond timer. All four rows matched byte for
+byte. Node 22 reviver contexts supplied the independent source tree,
+including raw spelling. The serialized comparison normalizes signed zero.
+
+Web bytecode reads before and after were 922090 → 944755 for chunks,
+828805 → 805006 for retention, 704961 → 728311 for callbacks and
+858483 → 815401 for both. These counts exclude runtime allocation costs.
+Web output rows were identical across revisions. Build `tests/retained.ts`
+and pipe its output to `node modules/json/benchmarks/transport.mjs` for
+272 focused comparisons. These include every split point of ten strings,
+duplicate and inherited names, escapes and trailing commas. The image also
+asserts signed zero, reentrancy and setter behavior before it exits.

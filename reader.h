@@ -400,6 +400,7 @@ static ZxJsonRead zx_json_read_bytes(zx_value text, ZxJsonBytes *source,
   /* Never 0, which marks a name whose question is open. */
   int reads = zx_json_reads = (zx_json_reads & 0x3fffffff) + 1;
   int depth = 0, object = 0, inherited = 0, last_name = -1;
+  zx_value probe = hooks ? zxv_object() : zxv_undefined();
   zx_value holder = zxv_undefined(), key = zxv_undefined();
   zx_value value = zxv_undefined(), record = zxv_undefined();
   unsigned c = bytes[at];
@@ -407,6 +408,7 @@ static ZxJsonRead zx_json_read_bytes(zx_value text, ZxJsonBytes *source,
   for (;;) {
     size_t start_value = at;
     int container = 0;
+    zx_value spelling = zxv_undefined();
     if (!literals && (c - '0' < 10u || c == '-')) {
     number:
       /* Accumulate a short integer once, including zero and negative values.
@@ -442,11 +444,11 @@ static ZxJsonRead zx_json_read_bytes(zx_value text, ZxJsonBytes *source,
       if (!numbers && at == integer_end && at - first <= 15) {
         value = zxv_number(first == start_value ? whole : -whole);
       } else {
-        zx_value raw =
+        spelling =
             zxv_string_from_utf8(bytes + start_value, (unsigned)(at - start_value));
-        value = numbers
-                    ? zxv_call2(options->on_number, raw, zxv_boolean(at == integer_end))
-                    : zxv_number(zxv_as_number(raw));
+        value = numbers ? zxv_call2(options->on_number, spelling,
+                                    zxv_boolean(at == integer_end))
+                        : zxv_number(zxv_as_number(spelling));
       }
     } else if (c == '"') {
       in.at = at;
@@ -522,14 +524,32 @@ static ZxJsonRead zx_json_read_bytes(zx_value text, ZxJsonBytes *source,
       c = bytes[at];
     }
     if (records) {
-      record = zxv_list(
-          value, container ? zxv_object()
-                           : zx_json_range_text(bytes + start_value, at - start_value));
+      /* Only text encoded unit by unit can contain surrogate byte sequences.
+       * A numeric conversion or hook may already have materialized this span. */
+      if (container) {
+        spelling = zxv_object();
+      } else if (zxv_value_type(spelling) == ZXV_UNDEFINED) {
+        spelling = source->form == ZX_JSON_UNITS
+                       ? zx_json_range_text(bytes + start_value, at - start_value)
+                       : zxv_string_from_utf8(bytes + start_value,
+                                              (unsigned)(at - start_value));
+      }
+      record = zxv_list(value, spelling);
     }
     while (depth) {
+      /* Hooks can install inherited setters while reading the value. Check
+       * the current prototype after the hook, just before writing both maps. */
+      if (object && hooks) {
+        inherited = zxv_property_has(probe, key);
+      }
       if (records) {
-        zx_json_define(frames[depth - 1].records,
-                       object ? key : zx_json_index(zxv_length(holder)), record);
+        zx_value children = frames[depth - 1].records;
+        if (object && !inherited) {
+          zxv_set(children, key, record);
+        } else {
+          zx_json_define(children, object ? key : zx_json_index(zxv_length(holder)),
+                         record);
+        }
       }
       if (!object) {
         zxv_append(holder, value);
@@ -630,7 +650,7 @@ static ZxJsonRead zx_json_read_bytes(zx_value text, ZxJsonBytes *source,
       inherited = hooks || zxv_property_has(zxv_object(), key);
     } else {
       key = zx_json_name_texts[slot];
-      if (name->read != reads) {
+      if (!hooks && name->read != reads) {
         name->inherited = zxv_property_has(zxv_object(), key);
         name->read = reads;
       }

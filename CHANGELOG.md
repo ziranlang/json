@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reduce portable JSON parsing overhead with number callbacks and source retention.
 - Read numeric arrays and escapes faster and avoid recounting long prefixes on syntax errors.
 - Decode plain documents in bulk in the portable reader and write safe integers directly in the host serializer.
 - Parse short decimals and wide objects faster in the native JSON reader.
