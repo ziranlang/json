@@ -214,3 +214,25 @@ A same-image control had 2250 vs 2333 µs for join and parse. The earlier
 small regression is within that spread. NUL and lone surrogates previously
 triggered a scalar conversion of the entire document. The remaining cost
 depends on the suffix after the first NUL or possible replacement.
+
+An independent ABBA comparison against `fa32db5` measured bounded reuse of
+short escaped strings within one read and table-based Unicode escape decoding.
+The eight slots compare original bytes through the closing quote. Only
+successful strings up to 64 bytes including that quote are retained.
+
+| Alpha native µs | fa32db5 | With string reuse |
+|---|---:|---:|
+| Join only | 7.50 | 8.33 |
+| Escaped preassembled | 2250 | 1000 |
+| Join and parse | 2208 | 1000 |
+| Distinct escaped | 3417 | 3250 |
+| Mixed | 1917 | 1917 |
+| Triple mixed | 5667 | 5750 |
+| NUL | 333 | 333 |
+| Lone surrogate | 1500 | 1542 |
+
+Peak RSS reached 15,904 KiB on each side. The web profile of the joined
+fixture went from 944,755 bytecode reads at `3c1dd81` to 561,509. The larger
+gain depends on value repetition. The distinct case includes varied log text
+and IDs to expose the cost of misses. All eight outputs matched. The Go
+stdlib `programs/json.go` fixture also matched `go run` byte for byte.

@@ -150,6 +150,13 @@ static zx_value zx_json_name_texts[ZX_JSON_NAMES];
 static int zx_json_first_name, zx_json_reads;
 
 typedef struct {
+  size_t start, size;
+  zx_value value;
+} ZxJsonString;
+
+typedef struct {
+  unsigned populated;
+  ZxJsonString strings[8];
   const unsigned char *bytes;
   size_t length;
   ZxJsonReadOptions *options;
@@ -180,20 +187,21 @@ static int zx_json_same_bytes(const unsigned char *a, const unsigned char *b,
   return 1;
 }
 
-/* The unit after a backslash and u at AT, or -1 without four hexadecimal digits. */
-static int zx_json_byte_unit(const unsigned char *bytes, size_t at) {
-  int unit = 0;
-  for (int i = 0; i < 4; i++) {
-    unsigned c = bytes[at + i], low = c | 32;
-    if (c - '0' < 10u) {
-      unit = unit * 16 + (c - '0');
-    } else if (low >= 'a' && low <= 'f') {
-      unit = unit * 16 + (low - 'a' + 10);
-    } else {
-      return -1;
-    }
+/* Zero denotes an invalid byte. Store each hexadecimal digit plus one so
+ * the four independent loads can share a single validity check. */
+static const unsigned char zx_json_digits[256] = {
+    ['0'] = 1,  ['1'] = 2,  ['2'] = 3,  ['3'] = 4,  ['4'] = 5,  ['5'] = 6,
+    ['6'] = 7,  ['7'] = 8,  ['8'] = 9,  ['9'] = 10, ['a'] = 11, ['b'] = 12,
+    ['c'] = 13, ['d'] = 14, ['e'] = 15, ['f'] = 16, ['A'] = 11, ['B'] = 12,
+    ['C'] = 13, ['D'] = 14, ['E'] = 15, ['F'] = 16};
+
+static int zx_json_byte_unit(const unsigned char *bytes, size_t at, size_t length) {
+  if (length - at < 4) {
+    return -1;
   }
-  return unit;
+  int a = zx_json_digits[bytes[at]], b = zx_json_digits[bytes[at + 1]];
+  int c = zx_json_digits[bytes[at + 2]], d = zx_json_digits[bytes[at + 3]];
+  return a && b && c && d ? (a << 12) + (b << 8) + (c << 4) + d - 0x1111 : -1;
 }
 
 /* The rest of a string from AT, where something other than plain ASCII stands.
@@ -270,7 +278,7 @@ static zx_value zx_json_read_rich(ZxJsonReader *in, size_t start, size_t at) {
       at += 2;
       continue;
     }
-    int unit = zx_json_byte_unit(bytes, at + 2);
+    int unit = zx_json_byte_unit(bytes, at + 2, length);
     if (unit < 0) {
       fault = at + 1;
       code = ZX_JSON_UNICODE_ESCAPE;
@@ -278,7 +286,7 @@ static zx_value zx_json_read_rich(ZxJsonReader *in, size_t start, size_t at) {
     }
     at += 6;
     if (unit >= 0xd800 && unit < 0xdc00 && bytes[at] == '\\' && bytes[at + 1] == 'u') {
-      int low = zx_json_byte_unit(bytes, at + 2);
+      int low = zx_json_byte_unit(bytes, at + 2, length);
       if (low >= 0xdc00 && low < 0xe000) {
         unit = 0x10000 + ((unit - 0xd800) << 10) + (low - 0xdc00);
         at += 6;
@@ -310,7 +318,24 @@ static zx_value zx_json_read_string(ZxJsonReader *in) {
   const unsigned char *bytes = in->bytes;
   size_t start = in->at + 1, at = zx_json_run(bytes, start, in->length);
   if (bytes[at] != '"') {
-    return zx_json_read_rich(in, start, at);
+    /* Short escaped values recur in records. Compare the original bytes,
+     * including the closing quote, within this document and encoding only. */
+    unsigned slot = bytes[start] & 7;
+    ZxJsonString *entry = &in->strings[slot];
+    if ((in->populated & (1u << slot)) && entry->size <= in->length - start &&
+        zx_json_same_bytes(bytes + start, bytes + entry->start, entry->size)) {
+      in->at = start + entry->size;
+      in->code = ZX_JSON_OK;
+      return entry->value;
+    }
+    zx_value value = zx_json_read_rich(in, start, at);
+    if (in->code == ZX_JSON_OK && in->at - start <= 64) {
+      entry->start = start;
+      entry->size = in->at - start;
+      entry->value = value;
+      in->populated |= 1u << slot;
+    }
+    return value;
   }
   in->at = at + 1;
   in->code = ZX_JSON_OK;
@@ -391,6 +416,7 @@ static ZxJsonRead zx_json_read_bytes(zx_value text, ZxJsonBytes *source,
   int hooks = pairs || literals || numbers;
   ZxJsonReadFrame frames[512];
   ZxJsonReader in;
+  in.populated = 0;
   in.bytes = bytes;
   in.length = length;
   in.options = options;

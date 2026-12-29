@@ -228,3 +228,48 @@ for (const head of ["", "é😀", "\ufffd", "北".repeat(1500), "x".repeat(5000)
     );
   }
 }
+
+// Repeated escaped spans must match through the closing quote. Force cache
+// collisions, truncated second values, and both sides of the size limit.
+for (const width of [0, 1, 57, 58, 59, 61, 62, 63, 64]) {
+  const item = '"' + "a".repeat(width) + "\\n";
+  for (const end of ['"]', 'longer"]', '\\t"]', '\\x"]', "", "\\"]) {
+    const text = "[" + item + '",' + item + end;
+    const result = read(text, {});
+    const expected = validate(text);
+    if (result.offset !== expected.offset || result.code !== expected.code) {
+      throw "shared prefix";
+    }
+    console.log(
+      JSON.stringify([text, result.ok ? JSON.stringify(result.value) : "invalid"])
+    );
+  }
+}
+for (const tail of [
+  "",
+  "0",
+  "00",
+  "000",
+  "aBcD",
+  "FfFf",
+  "0g00",
+  "000/",
+  "000:",
+  "000@",
+  "000G",
+  "00é0",
+  "d800\\u",
+  "DBFF\\uDFFF",
+  "DC00",
+  "0000"
+]) {
+  const text = '["a\\n","i\\t","a\\n","\\u' + tail + '"]';
+  const result = read(text, {});
+  const expected = validate(text);
+  if (result.offset !== expected.offset || result.code !== expected.code) {
+    throw "hex";
+  }
+  console.log(
+    JSON.stringify([text, result.ok ? JSON.stringify(result.value) : "invalid"])
+  );
+}
