@@ -152,3 +152,12 @@ nesting return errors rather than omission, conversion or callback execution.
 large records, counted strings, nesting limits and binary64 round trips. This
 host adapter is separate from the portable JavaScript compatibility API, whose
 native and web consumers execute the same C99 ZX bodies.
+
+## Native decimal and wide-record parsing
+
+Reuse the BSD-licensed Ziran math decimal core and the runtime's existing
+immutable string hash. Short decimal conversion uses exact binary64 operands
+under nearest-even rounding. Other inputs retain the exact integer conversion.
+A temporary index belongs to each spilled object because runtime property
+assignment can invoke inherited setters and treat `__proto__` specially.
+No external code or new library dependency is involved.

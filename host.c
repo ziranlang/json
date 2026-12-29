@@ -4,6 +4,8 @@
 #include "../math/decimal.h"
 #include "zx/heap.h"
 #include <math.h>
+#include <float.h>
+#include <fenv.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -237,7 +239,8 @@ static ZxValue number(Parser *p) {
     return zx_number(negative ? -result : result);
   }
   size_t n = p->at - integer_start;
-  char *digits = memory(n);
+  char local[64];
+  char *digits = n <= sizeof local ? local : memory(n);
   size_t count = 0;
   int point = 0;
   int64_t exponent = 0;
@@ -265,8 +268,17 @@ static ZxValue number(Parser *p) {
     }
     exponent += minus ? -power : power;
   }
-  double value = ziran_decimal(digits, count, exponent);
-  free(digits);
+  double value;
+#if defined(FE_TONEAREST) && FLT_EVAL_METHOD == 0 && !defined(__FAST_MATH__)
+  if (fegetround() != FE_TONEAREST ||
+      !ziran_decimal_short(digits, count, exponent, &value))
+#endif
+  {
+    value = ziran_decimal(digits, count, exponent);
+  }
+  if (digits != local) {
+    free(digits);
+  }
   if (p->finite_numbers && !isfinite(value)) {
     return fail(p, "number outside binary64 range");
   }
@@ -291,6 +303,7 @@ typedef struct {
   ZxValue container, key;
   size_t start;
   int object;
+  size_t *slots, capacity;
 } ParseFrame;
 
 static void read_key(Parser *p, ParseFrame *frame) {
@@ -307,6 +320,24 @@ static ZxValue flush_object(Parser *p, size_t start) {
                              p->pending_values + start, p->pending_count - start);
   p->pending_count = start;
   return result;
+}
+
+/* Only spilled records need an index. Store one-based indices so growing
+ * the raw value arrays never invalidates a slot. Compare decoded UTF-16 on
+ * every hash hit, including embedded zeroes and escaped names. */
+static size_t member_slot(ParseFrame *frame, ZxHeap *key) {
+  size_t mask = frame->capacity - 1;
+  size_t slot = zx_property_hash(key) & mask;
+  while (frame->slots[slot]) {
+    ZxHeap *prior = frame->container.heap->keys[frame->slots[slot] - 1].heap;
+    if (prior == key ||
+        (prior->length == key->length &&
+         !memcmp(prior->text, key->text, key->length * sizeof *key->text))) {
+      break;
+    }
+    slot = (slot + 1) & mask;
+  }
+  return slot;
 }
 
 static void add_member(Parser *p, ParseFrame *frame, ZxValue item) {
@@ -333,21 +364,36 @@ static void add_member(Parser *p, ParseFrame *frame, ZxValue item) {
   /* Only this reader has touched the new record. Its raw slots have no index,
    * descriptors or prototype effects. Duplicate names replace the last value. */
   ZxHeap *object = frame->container.heap;
-  size_t index = 0;
-  while (index < object->length) {
-    ZxHeap *prior = object->keys[index].heap;
-    if (prior == key.heap ||
-        (prior->length == key.heap->length &&
-         !memcmp(prior->text, key.heap->text, prior->length * sizeof *prior->text))) {
-      break;
+  if (object->length >= frame->capacity / 2) {
+    size_t capacity = frame->capacity ? frame->capacity * 2 : 8;
+    /* The initial batch contains at most 64 staged keys. */
+    while (!frame->capacity && capacity <= object->length * 2) {
+      capacity *= 2;
     }
-    index++;
+    if (capacity < frame->capacity || capacity > SIZE_MAX / sizeof *frame->slots) {
+      zx_error("JSON size overflow");
+    }
+    free(frame->slots);
+    frame->capacity = capacity;
+    frame->slots = calloc(capacity, sizeof *frame->slots);
+    if (!frame->slots) {
+      zx_error("out of memory");
+    }
+    for (size_t i = 0; i < object->length; i++) {
+      size_t slot = member_slot(frame, object->keys[i].heap);
+      frame->slots[slot] = i + 1;
+    }
   }
-  if (index == object->length) {
-    zx_reserve_values(p->runtime, object, index + 1);
-    object->keys[index] = key;
-    object->length++;
+  size_t slot = member_slot(frame, key.heap);
+  if (frame->slots[slot]) {
+    object->items[frame->slots[slot] - 1] = item;
+    return;
   }
+  size_t index = object->length;
+  frame->slots[slot] = index + 1;
+  zx_reserve_values(p->runtime, object, index + 1);
+  object->keys[index] = key;
+  object->length++;
   object->items[index] = item;
 }
 
@@ -399,7 +445,7 @@ static ZxValue parse_value(Parser *p) {
         }
         ZxValue container = object ? zx_void() : zx_array(p->runtime, NULL, 0);
         ParseFrame *frame = &frames[depth++];
-        *frame = (ParseFrame){container, zx_void(), p->pending_count, object};
+        *frame = (ParseFrame){container, zx_void(), p->pending_count, object, NULL, 0};
         if (object) {
           read_key(p, frame);
         }
@@ -431,11 +477,15 @@ static ZxValue parse_value(Parser *p) {
       }
       result = frame->container.type == ZX_VOID ? flush_object(p, frame->start)
                                                 : frame->container;
+      free(frame->slots);
       depth--;
     }
     if (!depth) {
       break;
     }
+  }
+  while (depth) {
+    free(frames[--depth].slots);
   }
   if (frames != local) {
     free(frames);
@@ -586,9 +636,10 @@ static int number_text(Writer *w, double value) {
     for (size_t i = 0; i < length; i++) {
       units[i] = (unsigned char)text[i];
     }
-    size_t at = 0, integer_end;
-    if (ziran_json_number(units, length, &at, &integer_end) != ZIRAN_JSON_NUMBER_OK ||
-        at != length) {
+    Parser check = {.text = units, .length = length, .finite_numbers = 1};
+    ZxValue decoded = number(&check);
+    if (check.error || check.at != length || decoded.number != value ||
+        !!signbit(decoded.number) != !!signbit(value)) {
       return 0;
     }
     reserve(w, length);

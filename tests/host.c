@@ -3,6 +3,7 @@
 #include "zx/builtin_ids.h"
 #include <assert.h>
 #include <math.h>
+#include <fenv.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,7 +43,7 @@ static void spelled(ZxRuntime *r, double number, const char *text) {
 
 static size_t fixture_number(void *context, double number, char *text,
                              size_t capacity) {
-  assert(number == 1000);
+  assert(number == 1000 || number == 0);
   const char *spelling = context;
   size_t length = strlen(spelling);
   if (length >= capacity) {
@@ -98,12 +99,24 @@ int main(void) {
   for (size_t i = 0; i < sizeof spellings / sizeof *spellings; i++) {
     spelled(&r, spellings[i].number, spellings[i].text);
   }
-  const char *bad_format[] = {"", "NaN", "1 0", " 1", "1 ", "1,0", "01", "+1", "1e"};
+  const char *bad_format[] = {"",   "NaN", "1 0", " 1",  "1 ",    "1,0",
+                              "01", "+1",  "1e",  "999", "1e400", "-1000"};
   for (size_t i = 0; i < sizeof bad_format / sizeof *bad_format; i++) {
     formatted = ziran_json_host_write_number_format(&r, zx_number(1000), fixture_number,
                                                     (void *)bad_format[i]);
     assert(formatted.error && formatted.value.type == ZX_VOID);
   }
+  assert(ziran_json_host_write_number_format(&r, zx_number(-0.0), fixture_number, "0")
+             .error);
+  assert(
+      !ziran_json_host_write_number_format(&r, zx_number(-0.0), fixture_number, "-0.0")
+           .error);
+#ifdef FE_UPWARD
+  int saved = fegetround();
+  assert(fesetround(FE_UPWARD) == 0);
+  assert(read_text(&r, "0.3").number == 0.3);
+  assert(fesetround(saved) == 0);
+#endif
   char oversized[129];
   memset(oversized, '1', sizeof oversized - 1);
   oversized[sizeof oversized - 1] = 0;
@@ -139,6 +152,8 @@ int main(void) {
   assert(data.heap->items[1].number == -1);
   assert(data.heap->items[149].number == -149);
 
+  large[at - 1] = 0;
+  assert(ziran_json_host_read(&r, zx_utf8(&r, large)).error);
   const char *invalid[] = {"",          " ",   "[1,]",     "{\"a\":}", "01",
                            "1.",        "1e",  "1e+",      "-",        "true false",
                            "\"\\u12\"", "NaN", "Infinity", "1e400",    "\"a\nb\""};
