@@ -103,3 +103,93 @@ if (
 ) {
   throw "own keys";
 }
+
+// Force the streaming reader even for short inputs and compare its diagnostics
+// with the independent UTF-16 scanner. Check the default dispatch threshold too.
+const prefix = "[0,-0,1,-23,999999999999999,1000000000000001,1.5,2e-3,";
+for (const suffix of [
+  "true]",
+  "false]",
+  "null]",
+  "tru]",
+  "fals]",
+  "nul]",
+  "01]",
+  "-]",
+  "-",
+  "1e+]",
+  "1.]",
+  "]",
+  '"é😀",]',
+  '"\\u12',
+  '"\\ud800",]',
+  '"a\\n\\t\\\\b"]'
+]) {
+  for (const size of [0, 4084, 4085]) {
+    const padding = size ? size - prefix.length - suffix.length : 0;
+    const text = " ".repeat(padding) + prefix + suffix;
+    const streamed = read(text, {});
+    const plain = read(text);
+    const expected = validate(text);
+    for (const result of [streamed, plain]) {
+      if (result.offset !== expected.offset || result.code !== expected.code) {
+        throw suffix;
+      }
+      if (result.ok && 1 / result.value[1] !== -Infinity) {
+        throw "negative zero";
+      }
+    }
+    if (JSON.stringify(streamed.value) !== JSON.stringify(plain.value)) {
+      throw suffix;
+    }
+    console.log(
+      JSON.stringify([text, streamed.ok ? JSON.stringify(streamed.value) : "invalid"])
+    );
+  }
+}
+const seen: string[] = [];
+const failed = read("[0,-0,1.00,-2E+3,123456789012345678901,1e+]", {
+  onNumber: (raw: string, integer: boolean) => {
+    seen.push(raw + (integer ? "i" : "f"));
+    return raw;
+  }
+});
+if (failed.ok || seen.join(",") !== "0i,-0i,1.00f,-2E+3f,123456789012345678901i,1i") {
+  throw "partial number callbacks";
+}
+const literal = read("[-Infinity,-0,1]", { literals: ["-Infinity"] });
+if (
+  !literal.ok ||
+  literal.value[0] !== "-Infinity" ||
+  1 / literal.value[1] !== -Infinity
+) {
+  throw "literal precedence";
+}
+
+// All of the following inputs cross the byte and UTF-16 offset paths.
+for (const text of [
+  '["😀",1,]',
+  '["é",-.1]',
+  '["😀",?,' + '"é"'.repeat(256) + "]",
+  '[1,2,"😀", "\\u0x00"]',
+  "[0,-0,1,2,3,4,5,6,7,8,9,]",
+  "[1, 2,-3,4,5,6,7,8,9,10]",
+  "[1,2,3.4e2,5]",
+  "[1,2,-0.0e1,5]",
+  "[1,2,3,true,null,{}]",
+  "[1,2,03]",
+  "[1,2,-]",
+  "[1,2,3,",
+  "[1,2,3,4e+]",
+  "[1,2,3,4.5.6]",
+  "[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]"
+]) {
+  const streamed = read(text, {});
+  const expected = validate(text);
+  if (streamed.offset !== expected.offset || streamed.code !== expected.code) {
+    throw "offset " + text;
+  }
+  console.log(
+    JSON.stringify([text, streamed.ok ? JSON.stringify(streamed.value) : "invalid"])
+  );
+}

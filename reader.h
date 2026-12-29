@@ -65,34 +65,6 @@ static zx_value zx_json_read_object(ZxJsonReadOptions *options, zx_value pairs,
              : value;
 }
 
-static zx_value zx_json_read_number(ZxJsonReadOptions *options,
-                                    const unsigned char *bytes, size_t length) {
-  size_t at = bytes[0] == '-';
-  int integer = 1;
-  if (!zx_json_read_callback(options->on_number) && length - at < 16) {
-    double value = 0;
-    for (; at < length && bytes[at] >= '0'; at++) {
-      if (bytes[at] > '9') {
-        break;
-      }
-      value = value * 10 + (bytes[at] - '0');
-    }
-    if (at == length) {
-      return zxv_number(bytes[0] == '-' ? -value : value);
-    }
-  }
-  zx_value raw = zxv_string_from_utf8(bytes, (unsigned)length);
-  if (!zx_json_read_callback(options->on_number)) {
-    return zxv_number(zxv_as_number(raw));
-  }
-  for (at = 0; at < length; at++) {
-    if (bytes[at] == '.' || (bytes[at] | 32) == 'e') {
-      integer = 0;
-    }
-  }
-  return zxv_call2(options->on_number, raw, zxv_boolean(integer));
-}
-
 static int zx_json_byte_digit(unsigned code) {
   return code >= '0' && code <= '9';
 }
@@ -106,21 +78,9 @@ static size_t zx_json_byte_skip(const unsigned char *bytes, size_t at) {
   }
 }
 
-/* The end of a number, or AT where none starts. */
-static size_t zx_json_byte_number(const unsigned char *bytes, size_t at) {
-  size_t start = at;
-  if (bytes[at] == '-') {
-    at++;
-  }
-  if (bytes[at] == '0') {
-    at++;
-  } else if (zx_json_byte_digit(bytes[at])) {
-    do {
-      at++;
-    } while (zx_json_byte_digit(bytes[at]));
-  } else {
-    return start;
-  }
+/* The integer part has already been consumed. Keep the longest valid
+ * prefix so hooks still see 1 before the error in 1. or 1e+. */
+static size_t zx_json_number_tail(const unsigned char *bytes, size_t at) {
   if (bytes[at] == '.' && zx_json_byte_digit(bytes[at + 1])) {
     at += 2;
     while (zx_json_byte_digit(bytes[at])) {
@@ -142,13 +102,35 @@ static size_t zx_json_byte_number(const unsigned char *bytes, size_t at) {
   return at;
 }
 
-static int zx_json_byte_word(const unsigned char *bytes, const char *word) {
-  for (int i = 0; word[i]; i++) {
-    if (bytes[i] != (unsigned char)word[i]) {
-      return 0;
+/* Consume consecutive integer array elements up to the first item needing
+ * the general reader. Commit only when the following comma and the next
+ * number are visible, leaving the last item and all diagnostics to the loop. */
+static size_t zx_json_integer_run(const unsigned char *bytes, size_t start,
+                                  zx_value holder) {
+  for (;;) {
+    size_t at = start + (bytes[start] == '-');
+    unsigned c = bytes[at];
+    if (c - '0' >= 10u) {
+      return start;
     }
+    double value = c - '0';
+    size_t first = at;
+    if (c == '0') {
+      c = bytes[++at];
+    } else {
+      while ((c = bytes[++at]) - '0' < 10u) {
+        if (at - first == 15) {
+          return start;
+        }
+        value = value * 10 + (c - '0');
+      }
+    }
+    if (c != ',' || (bytes[at + 1] - '0' >= 10u && bytes[at + 1] != '-')) {
+      return start;
+    }
+    zxv_append(holder, zxv_number(start == first ? value : -value));
+    start = at + 1;
   }
-  return 1;
 }
 
 /* Names repeat from record to record and from document to document, mostly in
@@ -179,6 +161,11 @@ typedef struct {
 
 static int zx_json_same_bytes(const unsigned char *a, const unsigned char *b,
                               size_t length) {
+  /* Two overlapping words cover the entire name without a byte tail. */
+  if (length >= 4 && length <= 8) {
+    return *(const uint32_t *)a == *(const uint32_t *)b &&
+           *(const uint32_t *)(a + length - 4) == *(const uint32_t *)(b + length - 4);
+  }
   size_t at = 0;
   for (; at + 4 <= length; at += 4) {
     if (*(const uint32_t *)(a + at) != *(const uint32_t *)(b + at)) {
@@ -198,7 +185,7 @@ static int zx_json_byte_unit(const unsigned char *bytes, size_t at) {
   int unit = 0;
   for (int i = 0; i < 4; i++) {
     unsigned c = bytes[at + i], low = c | 32;
-    if (zx_json_byte_digit(c)) {
+    if (c - '0' < 10u) {
       unit = unit * 16 + (c - '0');
     } else if (low >= 'a' && low <= 'f') {
       unit = unit * 16 + (low - 'a' + 10);
@@ -235,13 +222,15 @@ static zx_value zx_json_read_rich(ZxJsonReader *in, size_t start, size_t at) {
       }
       out = heap;
     }
-    size_t limit = at + room - used - 16;
-    size_t run =
-        zx_json_copy_run(out + used, bytes, at, limit < length ? limit : length);
-    used += run - at;
-    at = run;
-    if (used + 16 > room) {
-      continue;
+    if (bytes[at] != '\\' && bytes[at] != '"') {
+      size_t limit = at + room - used - 16;
+      size_t run =
+          zx_json_copy_run(out + used, bytes, at, limit < length ? limit : length);
+      used += run - at;
+      at = run;
+      if (used + 16 > room) {
+        continue;
+      }
     }
     unsigned c = bytes[at];
     if (c == '"') {
@@ -398,7 +387,8 @@ static ZxJsonRead zx_json_read_bytes(zx_value text, ZxJsonBytes *source,
   int records = options->retain_source;
   int literals = zxv_length(options->literal_names) != 0;
   /* A callback can change what objects inherit while the text is read. */
-  int hooks = pairs || literals || zx_json_read_callback(options->on_number);
+  int numbers = zx_json_read_callback(options->on_number);
+  int hooks = pairs || literals || numbers;
   ZxJsonReadFrame frames[512];
   ZxJsonReader in;
   in.bytes = bytes;
@@ -417,19 +407,46 @@ static ZxJsonRead zx_json_read_bytes(zx_value text, ZxJsonBytes *source,
   for (;;) {
     size_t start_value = at;
     int container = 0;
-    if (c >= '1' && c <= '9' && !hooks) {
-      double whole = c - '0';
-      size_t end = at + 15;
-      while ((c = bytes[++at]) >= '0' && c <= '9' && at < end) {
-        whole = whole * 10 + (c - '0');
+    if (!literals && (c - '0' < 10u || c == '-')) {
+    number:
+      /* Accumulate a short integer once, including zero and negative values.
+       * Longer runs go through the original text conversion for rounding. */
+      if (c == '-') {
+        c = bytes[++at];
       }
-      if (c == '.' || c == 'e' || c == 'E' || (c >= '0' && c <= '9')) {
-        size_t start = start_value;
-        at = zx_json_byte_number(bytes, start);
-        value = zx_json_read_number(options, bytes + start, at - start);
-        c = bytes[at];
+      if (c - '0' >= 10u) {
+        at = start_value;
+        code = ZX_JSON_VALUE;
+        goto invalid;
+      }
+      size_t first = at;
+      double whole = c - '0';
+      if (c == '0') {
+        c = bytes[++at];
       } else {
-        value = zxv_number(whole);
+        while ((c = bytes[++at]) - '0' < 10u) {
+          if (at - first == 15) {
+            do {
+              c = bytes[++at];
+            } while (c - '0' < 10u);
+            break;
+          }
+          whole = whole * 10 + (c - '0');
+        }
+      }
+      size_t integer_end = at;
+      if (c == '.' || (c | 32) == 'e') {
+        at = zx_json_number_tail(bytes, at);
+        c = bytes[at];
+      }
+      if (!numbers && at == integer_end && at - first <= 15) {
+        value = zxv_number(first == start_value ? whole : -whole);
+      } else {
+        zx_value raw =
+            zxv_string_from_utf8(bytes + start_value, (unsigned)(at - start_value));
+        value = numbers
+                    ? zxv_call2(options->on_number, raw, zxv_boolean(at == integer_end))
+                    : zxv_number(zxv_as_number(raw));
       }
     } else if (c == '"') {
       in.at = at;
@@ -476,15 +493,22 @@ static ZxJsonRead zx_json_read_bytes(zx_value text, ZxJsonBytes *source,
           last_name = -1;
           goto member_key;
         }
+        if (!hooks && !records && (c - '0' < 10u || c == '-')) {
+          at = zx_json_integer_run(bytes, at, holder);
+          c = bytes[at];
+        }
         continue;
       }
-    } else if (c == 't' && zx_json_byte_word(bytes + at, "true")) {
+    } else if (c == 't' && length - at >= 4 &&
+               *(const uint32_t *)(bytes + at) == 0x65757274u) {
       value = zxv_boolean(1);
       c = bytes[at += 4];
-    } else if (c == 'f' && zx_json_byte_word(bytes + at, "false")) {
+    } else if (c == 'f' && length - at >= 5 &&
+               *(const uint32_t *)(bytes + at) == 0x736c6166u && bytes[at + 4] == 'e') {
       value = zxv_boolean(0);
       c = bytes[at += 5];
-    } else if (c == 'n' && zx_json_byte_word(bytes + at, "null")) {
+    } else if (c == 'n' && length - at >= 4 &&
+               *(const uint32_t *)(bytes + at) == 0x6c6c756eu) {
       value = zxv_null();
       c = bytes[at += 4];
     } else {
@@ -493,13 +517,7 @@ static ZxJsonRead zx_json_read_bytes(zx_value text, ZxJsonBytes *source,
       if (literals && zx_json_read_literal(&in, &value)) {
         at = in.at;
       } else {
-        size_t end = zx_json_byte_number(bytes, at);
-        if (end == at) {
-          code = ZX_JSON_VALUE;
-          goto invalid;
-        }
-        value = zx_json_read_number(options, bytes + at, end - at);
-        at = end;
+        goto number;
       }
       c = bytes[at];
     }
@@ -588,7 +606,9 @@ static ZxJsonRead zx_json_read_bytes(zx_value text, ZxJsonBytes *source,
     ZxJsonName *name = &zx_json_names[slot];
     size_t size = name->length;
     if (size && at + size + 2 < length && bytes[at + 1 + size] == '"' &&
-        zx_json_same_bytes(name->bytes, bytes + at + 1, size)) {
+        (size == 4
+             ? *(const uint32_t *)name->bytes == *(const uint32_t *)(bytes + at + 1)
+             : zx_json_same_bytes(name->bytes, bytes + at + 1, size))) {
       at += size + 2;
     } else {
       in.at = at;
@@ -633,8 +653,16 @@ static ZxJsonRead zx_json_read_bytes(zx_value text, ZxJsonBytes *source,
   }
 
 invalid:
-  return zx_json_read_result(zx_json_scan_error(code, zx_json_units_before(bytes, at)),
-                             zxv_undefined());
+  /* The suffix and prefix together cover the original UTF-16 units, even
+   * when a lone surrogate was encoded as a replacement character. */
+  {
+    double units = zxv_length(text);
+    double offset = length == units ? (double)at
+                    : at <= length / 2
+                        ? zx_json_units_before(bytes, at)
+                        : units - zx_json_units_before(bytes + at, length - at);
+    return zx_json_read_result(zx_json_scan_error(code, offset), zxv_undefined());
+  }
 }
 
 typedef struct {

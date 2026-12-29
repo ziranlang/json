@@ -98,3 +98,48 @@ be attributed to the small-document optimization. All three serialized
 outputs matched. The separate Node test checks values and rejection, while
 `validate` checks diagnostic codes and UTF-16 offsets. Depth, callbacks and
 nested signed zero and overflow are asserted in the image.
+
+## Large portable documents
+
+Against `a34ca91` on Linux x86-64, the web interpreter profile showed
+554,697 bytecode reads just to calculate the late error offset. The reader
+now counts from the nearer end for Unicode and uses the byte offset for
+ASCII. Compact integer arrays avoid repeated container dispatch. Number
+callbacks keep the original token spelling and see the valid prefix even
+when a fraction or exponent is incomplete. Consecutive escapes skip empty
+copy operations.
+
+| Document | Native before µs | Native after µs | Web bytecode reads before | After |
+|---|---:|---:|---:|---:|
+| 2,688 integers | 1292 | 583 | 887830 | 300088 |
+| 256 nested records | 1750 | 1708 | 786659 | 785230 |
+| 192 mixed records | 2542 | 2167 | 1070743 | 925344 |
+| 192 escaped records | 2417 | 1875 | 1001294 | 921775 |
+| Late trailing comma | 3667 | 2042 | 1623935 | 923741 |
+| 128 mixed records with number callbacks | 4417 | 4625 | 819238 | 702896 |
+
+Run from the SDK root. Build `large.ts` and `profile.ts` once per revision
+with `./ziran build modules/json/benchmarks/large.ts -o "$TMPDIR/before.zx"`
+and the corresponding profile and after names. Use Node 22 with reviver source support.
+
+```sh
+python3 modules/json/benchmarks/compare.py "$TMPDIR/before.zx" "$TMPDIR/after.zx"
+node_modules/.bin/esbuild modules/json/benchmarks/profile.mjs --bundle --platform=node --format=esm --target=es2022 --loader:.wasm=binary --outfile="$TMPDIR/count.mjs"
+node "$TMPDIR/count.mjs" "$TMPDIR/profile-after.zx" | node modules/json/benchmarks/check.mjs
+```
+
+Native results are median wall time per parse over ten batches of 12,
+with one warmup batch per process and fixture, ordered before/after/after/before.
+Timing includes offset accumulation and excludes fixture construction and
+serialization. Whole-process peak RSS was 16,460 and 17,032 KiB before,
+17,032 KiB both times after. All six output rows matched byte for byte
+across revisions on each runtime and passed the Node reference checks.
+The invalid offset is checked against the known comma fixture position.
+Web counts use instrumented code access during one read including marker
+overhead. They are independent of native wall time.
+
+The shared host was busy and the SDK compiler was rebuilt between image
+builds. Both images used the same native runner. Small differences are
+inconclusive, including the 4.7% slower callback median. The callback case
+streams tokens from a complete string. Chunked transport and retained
+source records were not measured. None of these portable cases reached 10×.
