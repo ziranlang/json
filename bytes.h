@@ -89,15 +89,38 @@ static size_t zx_json_copy_run(unsigned char *out, const unsigned char *bytes,
 
 /* Settle LOOSE bytes of TEXT. */
 static void zx_json_bytes_settle(ZxJsonBytes *source, zx_value text) {
-  if (!zxv_is_bytes(text) &&
-      zxv_same(zxv_string_from_utf8(source->bytes, (unsigned)source->length), text)) {
-    source->form = ZX_JSON_EXACT;
-    return;
-  }
-  /* A zero character, a lone surrogate or a byte string: encode each unit. */
   size_t count = (size_t)zxv_length(text), used = 0;
+  double at = 0;
+  if (!zxv_is_bytes(text)) {
+    zx_value decoded = zxv_string_from_utf8(source->bytes, (unsigned)source->length);
+    if (zxv_same(decoded, text)) {
+      source->form = ZX_JSON_EXACT;
+      return;
+    }
+    /* The C view stopped at a zero or replaced a lone surrogate. Everything
+     * before the first possible replacement is still usable. Keep byte and
+     * UTF-16 positions separate when that prefix contains non-ASCII text. */
+    double replacement = zxv_find(decoded, zxv_char(0xfffd), 0);
+    if (replacement < 0) {
+      at = zxv_length(decoded);
+      used = source->length;
+    } else if (replacement > 0) {
+      at = replacement;
+      /* A single replacement accounts for two extra UTF-8 bytes. */
+      if (source->length == zxv_length(decoded) + 2) {
+        used = (size_t)at;
+      } else {
+        char *prefix = zxv_utf8(zxv_units(decoded, 0, at));
+        if (!prefix) {
+          zxv_throw(zxv_error(zxv_string("out of memory")));
+        }
+        used = strlen(prefix);
+        free(prefix);
+      }
+    }
+  }
   unsigned char *out = zx_json_memory(source->bytes, count * 3 + 1);
-  for (double at = 0; at < count;) {
+  while (at < count) {
     used += zx_text_utf8_sequence(zx_text_scalar(text, &at, (double)count), out + used);
   }
   out[used] = 0;

@@ -187,3 +187,30 @@ and pipe its output to `node modules/json/benchmarks/transport.mjs` for
 272 focused comparisons. These include every split point of ten strings,
 duplicate and inherited names, escapes and trailing commas. The image also
 asserts signed zero, reentrancy and setter behavior before it exits.
+
+## Physical Alpha reader scaling
+
+From the SDK root build `modules/json/benchmarks/scale.ts` into `$TMPDIR/sc0.zx`
+and `$TMPDIR/sc1.zx` at the two revisions. Run `sh modules/json/benchmarks/alpha.sh sc0.zx sc1.zx`
+through desktop_run. Only the current Linux runner, provider and benchmark
+images go to the temporary job directory. Node checks all eight output rows
+and the harness checks byte equality across all four processes. Same ABBA
+medians as above with 1,200 joins per join-only batch to resolve short times.
+
+| Alpha native µs | 3c1dd81 | Prefix reuse |
+|---|---:|---:|
+| Join 31-unit pieces | 7.50 | 7.92 |
+| Escaped records preassembled | 2250 | 2250 |
+| Join and parse | 2208 | 2250 |
+| 512 distinct escaped records | 3458 | 3417 |
+| 192 mixed records | 1958 | 1917 |
+| 576 mixed records | 5833 | 5667 |
+| Raw NUL after 19,200 ASCII characters | 2583 | 417 |
+| Lone surrogate at the same position | 3750 | 1500 |
+
+Peak RSS reached 15,888 KiB on both sides. The SDK compiler was rebuilt
+between builds during other frontend work. Timings use the same runner.
+A same-image control had 2250 vs 2333 µs for join and parse. The earlier
+small regression is within that spread. NUL and lone surrogates previously
+triggered a scalar conversion of the entire document. The remaining cost
+depends on the suffix after the first NUL or possible replacement.

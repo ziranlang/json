@@ -7,7 +7,7 @@ import tempfile
 from collections import defaultdict
 
 before, after = sys.argv[1:3]
-checker = sys.argv[3] if len(sys.argv) > 3 else 'modules/json/benchmarks/check.mjs'
+checker = sys.argv[3:] or ['modules/json/benchmarks/check.mjs']
 times = [defaultdict(list), defaultdict(list)]
 reference = None
 for version in (0, 1, 1, 0):
@@ -29,7 +29,7 @@ for version in (0, 1, 1, 0):
                 times[version][label.decode()].append(float(elapsed) * 1000 / 12)
         if reference is None:
             reference = rows
-            subprocess.run(['node', checker],
+            subprocess.run(['node', *checker],
                            input=b''.join(rows), check=True)
         elif rows != reference:
             raise ValueError('output changed')

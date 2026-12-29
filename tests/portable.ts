@@ -193,3 +193,38 @@ for (const text of [
     JSON.stringify([text, streamed.ok ? JSON.stringify(streamed.value) : "invalid"])
   );
 }
+
+// A truncated C string and a replacement for a lone surrogate both require
+// exact reconstruction, including when the preceding bytes are not ASCII.
+for (const head of ["", "é😀", "\ufffd", "北".repeat(1500), "x".repeat(5000)]) {
+  for (const tail of [
+    "\ud800",
+    "\udfff",
+    "\ud800\ud800",
+    "\0",
+    "\0😀\0\udfff",
+    "\ud800\0"
+  ]) {
+    const payload = head + tail + "end";
+    const text = '["' + payload + '",2]';
+    let calls = 0;
+    const extended = read(text, {
+      allowControls: true,
+      onNumber: (raw: string) => {
+        calls++;
+        return raw;
+      }
+    });
+    if (!extended.ok || extended.value[0] !== payload || calls !== 1) {
+      throw "exact units";
+    }
+    const result = read(text, {});
+    const diagnostic = validate(text);
+    if (result.code !== diagnostic.code || result.offset !== diagnostic.offset) {
+      throw "control offset";
+    }
+    console.log(
+      JSON.stringify([text, result.ok ? JSON.stringify(result.value) : "invalid"])
+    );
+  }
+}
