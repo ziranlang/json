@@ -4,8 +4,8 @@
   "license": "BSD-3-Clause",
   "description": "Copy, merge and patch JSON objects.",
   "dependencies": {
-    "ziran/text": "adb0c2f157680f0ea14c5d81bd962aa987f50888",
-    "ziran/math": "6329433c0b21f0ee0feca3d51dcc84db125ccf98"
+    "ziran/text": "345636a1d236c19d71758625c4bc080354120044",
+    "ziran/math": "eee15e0c17e88844c17b461cbe2741d111aa698c"
   },
   "entries": {
     "json": {
