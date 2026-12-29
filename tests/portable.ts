@@ -355,3 +355,26 @@ for (let lane = 0; lane < 32; lane++) {
     );
   }
 }
+
+// The small-document tree path sees keys after both separators and opening
+// braces. Include padded numbers and strings that grow the output buffer.
+for (const text of [
+  ' \t{\r\n "first" \t: [ 1 , -0 , 4.5e-2 ] , "last" : { } } \r',
+  '{"a"\u000b:1}',
+  '{"a" :\u00a01}',
+  "[1,\u000c2]",
+  '{"a":1, }',
+  '{"a":1, "b" : 2, "a":3}',
+  "{" + '"a":0,'.repeat(335) + '"end":"' + "é".repeat(256) + '"}',
+  '["' + "x".repeat(1200) + "\\t" + "北".repeat(640) + '",-123.25e3]',
+  "[" + "0,".repeat(1200) + "12345678901234567890.125]"
+]) {
+  const result = read(text);
+  const expected = validate(text);
+  if (result.code !== expected.code || result.offset !== expected.offset) {
+    throw "tree syntax";
+  }
+  console.log(
+    JSON.stringify([text, result.ok ? JSON.stringify(result.value) : "invalid"])
+  );
+}

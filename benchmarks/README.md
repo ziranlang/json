@@ -299,3 +299,14 @@ quote and colon in two word comparisons. Complete integer arrays avoid a
 frame after the depth check. Web bytecode reads fell from 382,593 to 186,807
 for long Unicode and 856,987 to 562,705 for mixed. Small inputs still use
 the separate tree reader and showed no consistent improvement.
+
+### Small tree decoder
+
+The small path now writes headers directly and skips whitespace helpers
+and capacity checks when the current byte and available room permit it.
+With the same ABBA and BAAB procedure against `69cb06d`, small mixed input
+fell from 33.75 to 28.75 µs on average, 33.33 to 29.17 µs by median in
+both orders. Web bytecode reads fell from 17,855 to 16,299. Native peak RSS
+matched at 15,660 and 15,584 KiB respectively. In this repeat the larger
+Unicode case averaged 1033 → 942 µs (8.9% reduction), long Unicode 971 → 850,
+and mixed 1879 → 1579. The large inputs use the preceding streaming change.

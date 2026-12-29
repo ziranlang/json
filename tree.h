@@ -51,9 +51,9 @@ static int zx_json_tree_room(ZxJsonTree *t, uint32_t size) {
   return 1;
 }
 
-static void zx_json_tree_put(unsigned char *out, uint32_t kind, uint32_t count) {
-  *(uint32_t *)out = kind | count << 3;
-}
+/* A header is one store, including for each key and primitive. */
+#define ZX_JSON_TREE_PUT(out, kind, count)                                             \
+  (*(uint32_t *)(out) = (kind) | ((uint32_t)(count) << 3))
 
 static int zx_json_tree_hex(const unsigned char *in) {
   int value = 0;
@@ -74,11 +74,13 @@ static int zx_json_tree_hex(const unsigned char *in) {
 /* The text whose opening quote is at T->at. */
 static int zx_json_tree_string(ZxJsonTree *t) {
   const unsigned char *in = t->in;
-  uint32_t at = t->at + 1, head = t->used, used = head + 4, room = 0;
+  uint32_t at = t->at + 1, head = t->used, used = head + 4, room = t->room;
   unsigned char *out = t->out;
   for (;;) {
     if (used + 16 > room) {
-      t->used = used;
+      /* A key may start at the very end of the output block. Reserve
+       * its header before using the payload cursor as the used size. */
+      t->used = used <= room ? used : head;
       if (!zx_json_tree_room(t, 256)) {
         return 0;
       }
@@ -167,7 +169,7 @@ static int zx_json_tree_string(ZxJsonTree *t) {
     return 0;
   }
   *(uint32_t *)(out + used) = 0;
-  zx_json_tree_put(out + head, ZX_TREE_TEXT, size);
+  ZX_JSON_TREE_PUT(out + head, ZX_TREE_TEXT, size);
   t->used = (used + 3) & ~3u;
   t->at = at + 1;
   return 1;
@@ -216,16 +218,16 @@ static int zx_json_tree_number(ZxJsonTree *t) {
   }
   t->at = at;
   uint32_t size = at - start;
-  if (!zx_json_tree_room(t, size + 16)) {
+  if (size + 16 > t->room - t->used && !zx_json_tree_room(t, size + 16)) {
     return 0;
   }
   unsigned char *out = t->out + t->used;
   if (plain && digits < 9 && (whole || first == start)) {
-    zx_json_tree_put(out, ZX_TREE_INTEGER, first == start ? whole : 0u - whole);
+    ZX_JSON_TREE_PUT(out, ZX_TREE_INTEGER, first == start ? whole : 0u - whole);
     t->used += 4;
     return 1;
   }
-  zx_json_tree_put(out, ZX_TREE_DECIMAL, size);
+  ZX_JSON_TREE_PUT(out, ZX_TREE_DECIMAL, size);
   for (uint32_t i = 0; i < size; i += 4) {
     *(uint32_t *)(out + 4 + i) = *(const uint32_t *)(in + start + i);
   }
@@ -243,11 +245,15 @@ static uint32_t zx_json_tree_space(const unsigned char *in, uint32_t at) {
 
 /* A member name and its colon. */
 static int zx_json_tree_name(ZxJsonTree *t) {
-  t->at = zx_json_tree_space(t->in, t->at);
+  if (t->in[t->at] <= ' ') {
+    t->at = zx_json_tree_space(t->in, t->at);
+  }
   if (t->in[t->at] != '"' || !zx_json_tree_string(t)) {
     return 0;
   }
-  t->at = zx_json_tree_space(t->in, t->at);
+  if (t->in[t->at] <= ' ') {
+    t->at = zx_json_tree_space(t->in, t->at);
+  }
   return t->in[t->at++] == ':';
 }
 
@@ -257,7 +263,9 @@ static int zx_json_tree_scan(ZxJsonTree *t) {
   int depth = 0;
   const unsigned char *in = t->in;
   for (;;) {
-    t->at = zx_json_tree_space(in, t->at);
+    if (in[t->at] <= ' ') {
+      t->at = zx_json_tree_space(in, t->at);
+    }
     unsigned c = in[t->at];
     if (t->room - t->used < 64 && !zx_json_tree_room(t, 256)) {
       return 0;
@@ -276,9 +284,12 @@ static int zx_json_tree_scan(ZxJsonTree *t) {
       }
       heads[depth] = t->used;
       counts[depth] = 0;
-      zx_json_tree_put(t->out + t->used, c == '{' ? ZX_TREE_RECORD : ZX_TREE_LIST, 0);
+      ZX_JSON_TREE_PUT(t->out + t->used, c == '{' ? ZX_TREE_RECORD : ZX_TREE_LIST, 0);
       t->used += 4;
-      t->at = zx_json_tree_space(in, t->at + 1);
+      t->at++;
+      if (in[t->at] <= ' ') {
+        t->at = zx_json_tree_space(in, t->at);
+      }
       if (in[t->at] != c + 2) {
         depth++;
         if (c == '{' && !zx_json_tree_name(t)) {
@@ -300,11 +311,13 @@ static int zx_json_tree_scan(ZxJsonTree *t) {
         return 0;
       }
       t->at += 4;
-      zx_json_tree_put(t->out + t->used, ZX_TREE_NOTHING, value);
+      ZX_JSON_TREE_PUT(t->out + t->used, ZX_TREE_NOTHING, value);
       t->used += 4;
     }
     for (;;) {
-      t->at = zx_json_tree_space(in, t->at);
+      if (in[t->at] <= ' ') {
+        t->at = zx_json_tree_space(in, t->at);
+      }
       c = in[t->at];
       if (!depth) {
         return c == 0;
@@ -327,6 +340,8 @@ static int zx_json_tree_scan(ZxJsonTree *t) {
     }
   }
 }
+
+#undef ZX_JSON_TREE_PUT
 
 /* The SIZE tree bytes of VALUE in memory of their own, with room for a zero. */
 static unsigned char *zx_json_tree_large(zx_value value, int size) {
