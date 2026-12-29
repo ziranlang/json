@@ -3,7 +3,7 @@
 Run from the SDK root with `build/libzx.a` present. Compile the same harness
 against each revision of `host.c` and its pinned math dependency. Keep the
 runtime, compiler, input and flags fixed. The generator emits four ASCII
-fixtures in table order. `read.c` measures only `ziran_json_host_read` on
+fixtures in table order followed by the three writer cases. `read.c` measures only `ziran_json_host_read` on
 predecoded UTF-16 with `CLOCK_MONOTONIC`. Each batch starts with a fresh
 runtime and retains its results until disposal. One warmup precedes five
 measured batches of 2,000 reads for small inputs or eight for large inputs.
@@ -46,5 +46,55 @@ node modules/json/tests/reference.mjs | "$TMPDIR/reference"
 The generated pairs check grammar, UTF-16, numeric boundaries, nested key
 replacement and error cleanup against Node. The host's finite-number and
 signed-zero rules are applied explicitly. Cases avoid integer-index object
-names because the host retains storage order. This does not measure portable
+names because the host retains storage order. This first run did not measure portable
 ZX parsing, language adapters, serialization speed or adversarial hash chains.
+
+## Writer and portable reader follow-up
+
+Against `edbe5b6`, run the two versions in before/after/after/before order.
+Each run has one warmup and five measured batches. The figures below are
+medians over the ten batches per version. The shared machine had substantial
+scheduling and clock variation. Small differences should be treated as noise.
+
+For host serialization add `-DJSON_WRITE` to the C command above. The writer
+uses thread CPU time, with 10,000 small or 32 large writes per batch. Input
+parsing and output checks are outside timing. Every fixture matched Node and
+the original writer byte for byte. The final column is the unchanged runtime
+allocation counter per operation. The new writer also reserves 512 bytes on
+the stack and avoids a temporary heap buffer for up to 256 UTF-16 units.
+
+| Host write | Before ns | After ns | Speedup | Runtime bytes |
+|---|---:|---:|---:|---:|
+| Weather | 409.5 | 360.5 | 1.14× | 312 |
+| 512 weather records | 178756 | 145497 | 1.23× | 122422 |
+| 4096 fields | 158491.5 | 102685 | 1.54× | 137112 |
+| Small integer/string | 235.5 | 134.5 | 1.75× | 184 |
+| Microsecond timestamp event | 919.5 | 83.5 | 11.0× | 200 |
+| 512 timestamp events | 327238 | 39109.5 | 8.37× | 62312 |
+| Nested escapes | 154.5 | 119.5 | 1.29× | 216 |
+
+The portable benchmark runs the compiled ZX image on Linux. It measures
+monotonic elapsed time inside the program for 4,000 small or 24 large reads
+per batch including the success and offset checks. Compare the three JSON
+output lines across versions. Compilation, startup and serialization are
+outside timing. No portable heap counter was instrumented.
+
+```sh
+./ziran build modules/json/benchmarks/portable.ts -o "$TMPDIR/portable.zx"
+./ziran run "$TMPDIR/portable.zx"
+./ziran build modules/json/tests/portable.ts -o "$TMPDIR/check.zx"
+./ziran run "$TMPDIR/check.zx" > "$TMPDIR/cases"
+node modules/json/tests/portable.mjs < "$TMPDIR/cases"
+```
+
+| Portable read | Before µs | After µs | Speedup |
+|---|---:|---:|---:|
+| Small integer/string | 6.75 | 4.375 | 1.54× |
+| Nested escapes | 10.875 | 5 | 2.18× |
+| 256 small records | 1020.8 | 833.3 | 1.23× |
+
+The large array retains the streaming reader. Its timing difference cannot
+be attributed to the small-document optimization. All three serialized
+outputs matched. The separate Node test checks values and rejection, while
+`validate` checks diagnostic codes and UTF-16 offsets. Depth, callbacks and
+nested signed zero and overflow are asserted in the image.

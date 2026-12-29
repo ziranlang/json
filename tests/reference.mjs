@@ -64,3 +64,23 @@ for (const n of [63, 64, 65, 128, 129, 257]) {
   check(`{${fields},"child":${obj},"key1":false}`);
   check(`{${fields},"child":${obj.slice(0, -1)},}`);
 }
+for (const n of [
+  0,
+  1,
+  9,
+  10,
+  99,
+  100,
+  999999999999999,
+  1000000000000000,
+  1767001234567890,
+  Number.MAX_SAFE_INTEGER,
+  2 ** 53,
+  2 ** 53 + 2
+]) {
+  check(JSON.stringify([n, -n, { id: n, name: "North" }]));
+}
+for (let length = 248; length < 260; length++) {
+  check(JSON.stringify("a".repeat(length)));
+  check(JSON.stringify(["x".repeat(length), '\n"\\\u0000', "😀", -17]));
+}

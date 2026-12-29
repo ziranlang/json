@@ -520,6 +520,7 @@ ZiranJsonHostResult ziran_json_host_read_binary64(ZxRuntime *r, ZxValue input) {
 typedef struct {
   uint16_t *text;
   size_t length, capacity;
+  uint16_t local[256];
   ZiranJsonHostNumberFormat number_format;
   void *number_context;
 } Writer;
@@ -530,13 +531,17 @@ static void reserve(Writer *w, size_t extra) {
   }
   size_t needed = w->length + extra;
   if (needed > w->capacity) {
-    size_t capacity = w->capacity ? w->capacity * 2 : 256;
+    size_t capacity = w->capacity * 2;
     if (capacity < needed || capacity > SIZE_MAX / sizeof *w->text) {
       capacity = needed;
     }
-    uint16_t *grown = realloc(w->text, capacity * sizeof *w->text);
+    int local = w->text == w->local;
+    uint16_t *grown = realloc(local ? NULL : w->text, capacity * sizeof *w->text);
     if (!grown) {
       zx_error("out of memory");
+    }
+    if (local) {
+      memcpy(grown, w->local, w->length * sizeof *grown);
     }
     w->text = grown;
     w->capacity = capacity;
@@ -654,6 +659,22 @@ static int number_text(Writer *w, double value) {
     put(w, '0');
     return 1;
   }
+  /* Every integer in the safe range has its own exact decimal spelling,
+   * with no exponent. Emit it directly, including internal and trailing zeroes. */
+  double magnitude = fabs(value);
+  if (magnitude < 0x1p53 && (double)(uint64_t)magnitude == magnitude) {
+    uint64_t n = (uint64_t)magnitude;
+    uint16_t digits[16];
+    size_t at = 16;
+    do {
+      digits[--at] = (uint16_t)('0' + n % 10);
+      n /= 10;
+    } while (n);
+    reserve(w, 16 - at);
+    memcpy(w->text + w->length, digits + at, (16 - at) * sizeof *digits);
+    w->length += 16 - at;
+    return 1;
+  }
   char digits[18];
   int point;
   int count = ziran_shortest_digits(fabs(value), digits, &point);
@@ -694,7 +715,12 @@ typedef struct {
 ZiranJsonHostResult
 ziran_json_host_write_number_format(ZxRuntime *r, ZxValue input,
                                     ZiranJsonHostNumberFormat format, void *context) {
-  Writer w = {.number_format = format, .number_context = context};
+  Writer w;
+  w.text = w.local;
+  w.length = 0;
+  w.capacity = sizeof w.local / sizeof *w.local;
+  w.number_format = format;
+  w.number_context = context;
   WriteFrame frames[JSON_DEPTH_LIMIT + 1];
   size_t depth = 0;
   const char *error = NULL;
@@ -770,7 +796,9 @@ ziran_json_host_write_number_format(ZxRuntime *r, ZxValue input,
     }
   }
   ZxValue result = error ? zx_void() : zx_string(r, w.text, w.length);
-  free(w.text);
+  if (w.text != w.local) {
+    free(w.text);
+  }
   return (ZiranJsonHostResult){result, error, 0};
 }
 

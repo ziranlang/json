@@ -1,4 +1,5 @@
 #include "reader.h"
+#include "tree.h"
 #include <zx.h>
 
 static Value read(Value context, Value args) {
@@ -7,8 +8,20 @@ static Value read(Value context, Value args) {
   if (!zxv_is_string(text)) {
     zxv_throw(zx("JSON reading requires a string"));
   }
+  text = zxv_to_string(text);
+  int defaults = zx_equal(supplied, zx_undefined()) || zx_equal(supplied, zx_null());
+  /* Share the plain-tree decoder with the JS adapter. Only a complete
+   * document can commit here. The reader owns diagnostics and extensions. */
+  Value plain;
+  /* A larger input would require a second encoding pass and a separate
+   * allocation just to supply the tree scanner. Stream those directly. */
+  if (defaults && zxv_length(text) <= ZX_TREE_BLOCK - 12 &&
+      zx_json_tree_read(text, &plain)) {
+    return zx_props("ok", zx_bool(1), "code", zx_json_scan_code(ZX_JSON_OK), "offset",
+                    zxv_length(text), "value", plain);
+  }
   ZxJsonReadOptions options = zx_json_read_defaults();
-  if (!zx_equal(supplied, zx_undefined()) && !zx_equal(supplied, zx_null())) {
+  if (!defaults) {
     options.allow_controls = zx_truth(zx_get(supplied, "allowControls"));
     options.on_number = zx_get(supplied, "onNumber");
     options.on_object = zx_get(supplied, "onObject");
@@ -18,7 +31,7 @@ static Value read(Value context, Value args) {
     }
     options.on_literal = zx_get(supplied, "onLiteral");
   }
-  ZxJsonRead result = zx_json_read(zxv_to_string(text), &options);
+  ZxJsonRead result = zx_json_read(text, &options);
   return zx_props("ok", zx_bool(result.diagnostic.code == ZX_JSON_OK), "code",
                   zx_json_scan_code(result.diagnostic.code), "offset",
                   result.diagnostic.offset, "value", result.value);
