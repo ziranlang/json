@@ -641,6 +641,19 @@ static ZxJsonRead zx_json_read_bytes(zx_value text, ZxJsonBytes *source,
         code = ZX_JSON_COMMA;
         goto invalid;
       }
+      /* Consecutive objects in an array share the same parent. Commit the
+       * completed object and keep its frame for the next nonempty sibling.
+       * Depth is unchanged and the opening quote is already verified. */
+      if (object && depth > 1 && !hooks && !records && !frames[depth - 1].object &&
+          at + 3 < length && bytes[at + 1] == ',' && bytes[at + 2] == '{' &&
+          bytes[at + 3] == '"') {
+        zxv_append(frames[depth - 1].value, holder);
+        holder = zxv_object();
+        last_name = -1;
+        at += 3;
+        c = '"';
+        goto member_key;
+      }
       c = bytes[++at];
       ZxJsonReadFrame *frame = &frames[--depth];
       value =

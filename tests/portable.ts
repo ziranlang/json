@@ -378,3 +378,36 @@ for (const text of [
     JSON.stringify([text, result.ok ? JSON.stringify(result.value) : "invalid"])
   );
 }
+
+// Reusing a frame between adjacent object siblings must preserve the outer
+// array, the original depth limit, duplicate keys and precise failures.
+for (const text of [
+  '[{"a":{}},{"b":[{"v":1},{"v":2}]},{"c":[],"c":3}]',
+  '[{"a":1},{},{"a":2},null,{"a":3},{"a":4}]',
+  '{"items":[{"a":1},{"__proto__":2},{"a":3}],"after":false}',
+  '[[{"a":1},{"a":2}],[{"a":3},{"a":4}]]',
+  '[{"a":1}, {"b":2},{ "c":3}]',
+  '[{"a":1},{"',
+  '[{"a":1},{"b":}]',
+  '[{"a":1},{"b":2,}]',
+  '{"a":{"x":1},{"y":2}}',
+  "[".repeat(511) + '{"i":0},{"i":1}' + "]".repeat(511)
+]) {
+  const result = read(text, {});
+  const expected = validate(text);
+  if (result.code !== expected.code || result.offset !== expected.offset) {
+    throw "sibling object";
+  }
+  console.log(
+    JSON.stringify([text, result.ok ? JSON.stringify(result.value) : "invalid"])
+  );
+}
+// Node accepts deeper inputs. The portable adapter caps pending frames at 512.
+const deepSibling = "[".repeat(511) + '{"i":0},{"i":[2]}' + "]".repeat(511);
+const overflowSibling = read(deepSibling, {});
+if (
+  overflowSibling.code !== "depth" ||
+  overflowSibling.offset !== validate(deepSibling).offset
+) {
+  throw "sibling depth";
+}

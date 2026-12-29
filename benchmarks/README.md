@@ -310,3 +310,33 @@ both orders. Web bytecode reads fell from 17,855 to 16,299. Native peak RSS
 matched at 15,660 and 15,584 KiB respectively. In this repeat the larger
 Unicode case averaged 1033 → 942 µs (8.9% reduction), long Unicode 971 → 850,
 and mixed 1879 → 1579. The large inputs use the preceding streaming change.
+
+### Adjacent objects and combined results
+
+For compact adjacent objects the streaming reader now appends the completed
+object to its parent array and reuses the frame for the next sibling. Hooks
+and retained records keep their existing traversal.
+
+On physical Alpha, compare `distinct.ts` images built at `69cb06d` (di0.zx)
+and with all three changes (di7.zx) in `$TMPDIR`. From the SDK root run
+`sh modules/json/benchmarks/alpha.sh di0.zx di7.zx` and repeat with the
+arguments reversed. Both orders used the same Linux runner. Each process
+warmed up once and timed five batches of 12 reads (240 for small mixed)
+with a monotonic millisecond clock, including offset accumulation. Input
+construction and output checks were outside the timer. Means combine four
+processes per version. Medians show each order separately, all in µs/read.
+
+| Input | Mean | Time saved | ABBA median | BAAB median |
+| --- | ---: | ---: | ---: | ---: |
+| ASCII | 683.33 → 525.00 | 23.2% | 667 → 500 | 667 → 500 |
+| Unicode | 1041.67 → 854.17 | 18.0% | 1000 → 833 | 1083 → 833 |
+| Long Unicode | 958.33 → 795.83 | 17.0% | 917 → 833 | 1000 → 750 |
+| Escaped | 1416.67 → 1016.67 | 28.2% | 1417 → 1000 | 1417 → 1000 |
+| Mixed | 1875.00 → 1433.33 | 23.6% | 1875 → 1417 | 1833 → 1500 |
+| Small mixed | 34.375 → 29.167 | 15.2% | 33.33 → 29.17 | 33.33 → 29.17 |
+
+Mean time fell by over 10% in each order on every fixture. The long Unicode
+ABBA median fell by only 9.1%. Maximum process RSS matched across versions
+at 15,676 KiB in ABBA and 15,712 KiB in BAAB. Cold table initialization is
+excluded. Full outputs matched Node and were byte-identical across versions
+on native and web. Web timing was not measured in this comparison.
