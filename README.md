@@ -1,5 +1,10 @@
 # JSON
 
+`pointerTokens(text)` in `diagnostics.c` decodes RFC 6901 string references.
+The root returns `ok` with no tokens. `/` selects an empty key. A missing initial
+slash or invalid escape returns `ok` false with no tokens. Decode URI fragments
+before calling. Native callers can iterate in place with `pointer.h`.
+
 The C99 reader has optional `retain_source` records for language adapters.
 When enabled, `ZxJsonRead.record` holds `[value, original primitive source]` or
 `[value, child records by decoded key]`. Repeated object keys replace the child

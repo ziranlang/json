@@ -1,5 +1,17 @@
 # Portable JSON grammar diagnostics
 
+## Pointer tokens
+
+A schema walker needs the first two reference tokens and a document viewer
+needs the full path. Both must reject an invalid suffix and retain empty keys.
+The BSD-3-Clause JSON module already supplies length-aware conversions in
+`bytes.h`. Merge patch implements RFC 7396 and has no path tokenizer.
+[json-c 0.18](https://github.com/json-c/json-c/blob/json-c-0.18-20240915/json_pointer.c)
+(MIT) resolves NUL-terminated paths against json_object. `jsonptr` 0.7.1
+(MIT or Apache-2.0) needs Rust. Use the syntax of [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901.html)
+directly in a C99 iterator with constant extra storage and no tree dependency.
+Only the value adapter collects an array. No third-party implementation was copied.
+
 ## Optional source records
 
 The JavaScript adapter needs primitive spellings and the last parsed member's

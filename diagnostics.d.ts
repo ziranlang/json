@@ -4,3 +4,5 @@ export declare function validate(arg0: string): {
   code: string;
   offset: number;
 };
+
+export declare function pointerTokens(arg0: string): { ok: boolean; tokens: string[] };
